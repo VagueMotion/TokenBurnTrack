@@ -41,7 +41,7 @@ pub fn sparkline(values: Vec<f64>, color: Hsla) -> impl IntoElement + Styled {
             area.line_to(at((pts[pts.len() - 1].0, h)));
             area.close();
             if let Ok(path) = area.build() {
-                window.paint_path(path, color.opacity(0.2));
+                window.paint_path(path, color.opacity(0.14));
             }
             let mut line = PathBuilder::stroke(px(1.5));
             line.move_to(at(pts[0]));

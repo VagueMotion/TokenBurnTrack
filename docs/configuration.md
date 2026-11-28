@@ -41,7 +41,7 @@ the config, then the platform default (`~/.local/share/tokenburntrack` on Linux)
 ## Harness locations
 
 Each harness is read from the default location listed in [harnesses.md](harnesses.md).
-To read it from somewhere else, change its roots on the Harnesses page, or set the same
+To read it from somewhere else, change its roots in *Settings → Harnesses*, or set the same
 environment variable the harness itself uses:
 
 | Harness | Variable or file |

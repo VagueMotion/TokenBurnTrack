@@ -7,8 +7,7 @@ use gpui::{
     AnyElement, App, Context, Entity, Hsla, IntoElement, ParentElement, Render, SharedString,
     Styled, Subscription, Task, Window, div, px,
 };
-use gpui_component::button::{Button, ButtonVariants};
-use gpui_component::{ActiveTheme, Selectable, Sizable, StyledExt, h_flex, v_flex};
+use gpui_component::{ActiveTheme, StyledExt, h_flex, v_flex};
 use jiff::SignedDuration;
 use tbt_core::HarnessId;
 use tbt_store::{BucketGroup, BucketSize, KpiSummary, ModelStats, ProjectStats, QueryFilter};
@@ -284,6 +283,16 @@ impl DashboardPage {
         page
     }
 
+    pub fn metric(&self) -> Metric {
+        self.metric.get()
+    }
+
+    pub fn set_metric(&mut self, metric: Metric, cx: &mut Context<Self>) {
+        self.metric.set(metric);
+        self.heat_metric.set(metric.heat_metric());
+        cx.notify();
+    }
+
     pub fn reload(&mut self, cx: &mut Context<Self>) {
         let filter = self.app_state.read(cx).query_filter(data::now());
         let data = self.data.clone();
@@ -304,8 +313,7 @@ fn kpi_tile(
 ) -> impl IntoElement {
     let t = cx.theme();
     v_flex()
-        .flex_1()
-        .min_w(px(150.))
+        .w_full()
         .gap_1()
         .p_4()
         .rounded_lg()
@@ -372,10 +380,8 @@ impl DashboardPage {
         let t = cx.theme();
         let fg = t.foreground;
         let k = &d.kpi;
-        let tiles = h_flex()
-            .items_stretch()
+        let tiles = v_flex()
             .gap_3()
-            .flex_wrap()
             .child(kpi_tile(
                 "Cost in range",
                 fmt_micros(k.cost),
@@ -502,37 +508,15 @@ impl DashboardPage {
                     .collect()
             });
 
-        let toggle = h_flex()
-            .justify_center()
-            .gap_1()
-            .children(Metric::ALL.into_iter().map(|m| {
-                let cell = self.metric.clone();
-                let heat = self.heat_metric.clone();
-                Button::new(SharedString::from(format!(
-                    "dashboard-metric-{}",
-                    m.label()
-                )))
-                .small()
-                .ghost()
-                .selected(metric == m)
-                .label(m.label())
-                .on_click(move |_, window, _| {
-                    cell.set(m);
-                    heat.set(m.heat_metric());
-                    window.refresh();
-                })
-            }));
         let (harness_title, type_title) = match metric {
             Metric::Cost => ("Cost by harness", "Cost by type"),
             Metric::Tokens => ("Tokens by harness", "Tokens by type"),
         };
 
-        v_flex()
+        let content = v_flex()
             .gap_4()
-            .p_4()
-            .text_color(fg)
-            .child(tiles)
-            .child(toggle)
+            .pr_3()
+            .pb_4()
             .child(
                 ui::card(harness_title, cx).child(cost_legend).child(
                     bar_chart(harness.clone(), self.hovers.cost.clone(), theme)
@@ -553,7 +537,29 @@ impl DashboardPage {
                 theme,
                 cx,
             )))
-            .child(h_flex().gap_4().items_start().child(models).child(projects))
+            .child(h_flex().gap_4().items_start().child(models).child(projects));
+
+        h_flex()
+            .size_full()
+            .items_start()
+            .gap_4()
+            .pt_4()
+            .pl_4()
+            .text_color(fg)
+            .child(
+                div()
+                    .flex_none()
+                    .w(px(210.))
+                    .h_full()
+                    .child(ui::page_scroll("dashboard-kpis", tiles.pb_4())),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .child(ui::page_scroll("dashboard-scroll", content)),
+            )
             .into_any_element()
     }
 }
@@ -568,9 +574,9 @@ impl Render for DashboardPage {
             Loadable::Loading => ui::status_message("Loading…", cx),
             Loadable::Failed(e) => ui::status_message(format!("Could not load: {e}"), cx),
             Loadable::Ready(d) if d.no_data => ui::status_message(NO_DATA_MESSAGE, cx),
-            Loadable::Ready(d) => self.render_ready(d, cx),
+            Loadable::Ready(d) => return self.render_ready(d, cx),
         };
-        ui::page_scroll("dashboard-scroll", body)
+        ui::page_scroll("dashboard-scroll", body).into_any_element()
     }
 }
 

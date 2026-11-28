@@ -75,14 +75,15 @@ fn paint(
 
     paint_value_axis(origin, &layout, chart.kind, theme, window, cx);
 
+    let mut lines = Vec::new();
     for (si, band) in bands.iter().enumerate() {
         let color = chart.series[si].color;
         let len = band.len().min(n);
-        if len == 0 {
+        if len < 2 {
             continue;
         }
         let x_of = |i: usize| layout.x.center(i);
-        if chart.mode != LineMode::Line && len > 1 {
+        if chart.mode != LineMode::Line {
             let mut area = PathBuilder::fill();
             area.move_to(abs(origin, x_of(0), layout.y.map(band[0].1)));
             for (i, (_, y1)) in band.iter().enumerate().take(len).skip(1) {
@@ -93,9 +94,9 @@ fn paint(
             }
             area.close();
             let alpha = if chart.mode == LineMode::StackedArea {
-                0.55
+                0.2
             } else {
-                0.25
+                0.14
             };
             if let Ok(path) = area.build() {
                 window.paint_path(path, color.opacity(alpha));
@@ -106,9 +107,10 @@ fn paint(
         for (i, (_, y1)) in band.iter().enumerate().take(len).skip(1) {
             line.line_to(abs(origin, x_of(i), layout.y.map(*y1)));
         }
-        if len > 1
-            && let Ok(path) = line.build()
-        {
+        lines.push((line, color));
+    }
+    for (line, color) in lines {
+        if let Ok(path) = line.build() {
             window.paint_path(path, color);
         }
     }

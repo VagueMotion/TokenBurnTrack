@@ -20,8 +20,7 @@ use crate::app_state::{AppState, AppStateEvent, DateRange};
 use crate::collector_bridge::{CollectorBridge, SyncSource};
 use crate::data::DataSource;
 use crate::pages::Page;
-use crate::pages::dashboard::DashboardPage;
-use crate::pages::harnesses::HarnessesPage;
+use crate::pages::dashboard::{DashboardPage, Metric};
 use crate::pages::models::ModelsPage;
 use crate::pages::projects::ProjectsPage;
 use crate::pages::session_detail::SessionDetailPage;
@@ -40,6 +39,8 @@ pub struct Workspace {
     data: Arc<dyn DataSource>,
     page: Page,
     views: Vec<(Page, AnyView)>,
+    dashboard: Option<Entity<DashboardPage>>,
+    settings: Option<Entity<SettingsPage>>,
     detail: Option<(SessionId, AnyView)>,
     sync: Entity<CollectorBridge>,
     calendar: Entity<CalendarState>,
@@ -149,6 +150,8 @@ impl Workspace {
             data,
             page: start,
             views: Vec::new(),
+            dashboard: None,
+            settings: None,
             detail: None,
             sync,
             calendar,
@@ -167,12 +170,20 @@ impl Workspace {
         }
         let (s, d) = (self.app_state.clone(), self.data.clone());
         let view: AnyView = match page {
-            Page::Dashboard => cx.new(|cx| DashboardPage::new(s, d, window, cx)).into(),
+            Page::Dashboard => {
+                let page = cx.new(|cx| DashboardPage::new(s, d, window, cx));
+                self.dashboard = Some(page.clone());
+                page.into()
+            }
             Page::Sessions => cx.new(|cx| SessionsPage::new(s, d, window, cx)).into(),
             Page::Models => cx.new(|cx| ModelsPage::new(s, d, window, cx)).into(),
             Page::Projects => cx.new(|cx| ProjectsPage::new(s, d, window, cx)).into(),
-            Page::Harnesses => cx.new(|cx| HarnessesPage::new(s, d, window, cx)).into(),
-            Page::Settings => cx.new(|cx| SettingsPage::new(s, d, window, cx)).into(),
+            Page::Settings => {
+                let page = cx.new(|cx| SettingsPage::new(s, d, window, cx));
+                cx.observe(&page, |_, _, cx| cx.notify()).detach();
+                self.settings = Some(page.clone());
+                page.into()
+            }
         };
         self.views.push((page, view.clone()));
         view
@@ -418,6 +429,7 @@ impl Workspace {
                     .child(page.label())
             }))
             .child(div().flex_1())
+            .child(self.render_sync(cx))
             .child(
                 h_flex()
                     .id("github-link")
@@ -446,6 +458,83 @@ impl Workspace {
             .border_color(border)
             .child(self.render_brand(window, cx))
             .child(nav)
+    }
+
+    fn render_sync(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let state = self.app_state.read(cx);
+        let t = cx.theme();
+        let now = Timestamp::now();
+        let color = if state.sync_failed() {
+            t.danger
+        } else {
+            t.muted_foreground
+        };
+        h_flex()
+            .id("sidebar-sync")
+            .gap_2()
+            .items_center()
+            .px_3()
+            .py_1p5()
+            .child(
+                div()
+                    .id("sync-status")
+                    .debug_selector(|| "sync-status".into())
+                    .flex_1()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .text_ellipsis()
+                    .text_xs()
+                    .text_color(color)
+                    .child(state.sync_status(now))
+                    .when_some(state.sync_tooltip(now), |d, tip| {
+                        d.tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+                    }),
+            )
+            .child(
+                Button::new("sync-now")
+                    .debug_selector(|| "sync-now".into())
+                    .flex_none()
+                    .small()
+                    .primary()
+                    .loading(state.syncing || state.daemon_busy)
+                    .disabled(!state.sync_available)
+                    .when(!state.sync_available, |b| {
+                        b.tooltip("Sync is off: no collector is available")
+                    })
+                    .label("Sync now")
+                    .on_click(cx.listener(|this, _, _, cx| this.sync_now(cx))),
+            )
+    }
+
+    fn render_metric_toggle(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        if self.page != Page::Dashboard || self.detail.is_some() {
+            return None;
+        }
+        let current = self.dashboard.as_ref()?.read(cx).metric();
+        Some(
+            h_flex()
+                .id("dashboard-metric")
+                .debug_selector(|| "dashboard-metric".into())
+                .flex_none()
+                .gap_1()
+                .children(Metric::ALL.into_iter().map(|m| {
+                    Button::new(SharedString::from(format!(
+                        "dashboard-metric-{}",
+                        m.label()
+                    )))
+                    .small()
+                    .ghost()
+                    .selected(current == m)
+                    .label(m.label())
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if let Some(d) = &this.dashboard {
+                            d.update(cx, |d, cx| d.set_metric(m, cx));
+                        }
+                        cx.notify();
+                    }))
+                })),
+        )
     }
 
     fn chip(
@@ -558,9 +647,7 @@ impl Workspace {
     fn render_top_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let state = self.app_state.read(cx).clone();
         let t = cx.theme();
-        let (border, muted, danger) = (t.border, t.muted_foreground, t.danger);
-        let now = Timestamp::now();
-        let failed = state.sync_failed();
+        let border = t.border;
         let ranges = h_flex()
             .id("date-ranges")
             .debug_selector(|| "date-ranges".into())
@@ -604,7 +691,10 @@ impl Workspace {
         if state.harnesses.len() > TOP_HARNESSES {
             chips.push(self.render_harness_menu(&state, cx).into_any_element());
         }
-        let filters_apply = self.page.uses_filters();
+        let filters_apply = match (self.page, &self.settings) {
+            (Page::Settings, Some(settings)) => settings.read(cx).uses_filters(),
+            (page, _) => page.uses_filters(),
+        };
         h_flex()
             .w_full()
             .flex_none()
@@ -636,41 +726,10 @@ impl Workspace {
                 h_flex()
                     .flex_1()
                     .flex_basis(px(0.))
-                    .min_w_0()
                     .gap_4()
                     .items_center()
                     .justify_end()
-                    .child(
-                        div()
-                            .id("sync-status")
-                            .min_w_0()
-                            .max_w(px(320.))
-                            .overflow_hidden()
-                            .whitespace_nowrap()
-                            .text_ellipsis()
-                            .text_xs()
-                            .text_color(if failed { danger } else { muted })
-                            .child(state.sync_status(now))
-                            .when_some(state.sync_tooltip(now), |d, tip| {
-                                d.tooltip(move |window, cx| {
-                                    Tooltip::new(tip.clone()).build(window, cx)
-                                })
-                            }),
-                    )
-                    .child(
-                        Button::new("sync-now")
-                            .debug_selector(|| "sync-now".into())
-                            .flex_none()
-                            .small()
-                            .primary()
-                            .loading(state.syncing || state.daemon_busy)
-                            .disabled(!state.sync_available)
-                            .when(!state.sync_available, |b| {
-                                b.tooltip("Sync is off: no collector is available")
-                            })
-                            .label("Sync now")
-                            .on_click(cx.listener(|this, _, _, cx| this.sync_now(cx))),
-                    ),
+                    .children(self.render_metric_toggle(cx)),
             )
     }
 }
@@ -749,4 +808,45 @@ pub fn window_size_for(screen: Option<gpui::Size<gpui::Pixels>>) -> gpui::Size<g
 
 fn area(s: &gpui::Size<gpui::Pixels>) -> f32 {
     s.width.as_f32() * s.height.as_f32()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::data::{self, MockData};
+    use gpui::{Modifiers, TestAppContext, VisualTestContext, point};
+
+    #[gpui::test]
+    fn top_bar_metric_toggle_switches_the_dashboard(cx: &mut TestAppContext) {
+        cx.update(gpui_component::init);
+        let mut workspace = None;
+        let window = cx.update(|cx| {
+            cx.open_window(Default::default(), |window, cx| {
+                let data = Arc::new(MockData::new(7, data::now()));
+                let view = cx
+                    .new(|cx| Workspace::new(data, SyncSource::Mock, Page::Dashboard, window, cx));
+                workspace = Some(view.clone());
+                cx.new(|cx| gpui_component::Root::new(view, window, cx))
+            })
+            .unwrap()
+        });
+        let workspace = workspace.unwrap();
+        let mut cx = VisualTestContext::from_window(window.into(), cx);
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let metric = |cx: &mut VisualTestContext| {
+            cx.update(|_, cx| {
+                workspace
+                    .read(cx)
+                    .dashboard
+                    .as_ref()
+                    .map(|d| d.read(cx).metric())
+            })
+        };
+        assert_eq!(metric(&mut cx), Some(Metric::Cost));
+
+        let toggle = cx.debug_bounds("dashboard-metric").unwrap();
+        let tokens = point(toggle.right() - px(12.), toggle.center().y);
+        cx.simulate_click(tokens, Modifiers::default());
+        assert_eq!(metric(&mut cx), Some(Metric::Tokens));
+    }
 }

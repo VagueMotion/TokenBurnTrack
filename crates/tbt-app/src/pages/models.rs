@@ -3,22 +3,22 @@ use std::sync::Arc;
 
 use gpui::{
     AnyElement, App, Context, Entity, Hsla, IntoElement, ParentElement, Render, SharedString,
-    Styled, Subscription, Task, Window, div, hsla, px,
+    Styled, Subscription, Task, Window, div, hsla, px, relative,
 };
 use gpui_component::{ActiveTheme, h_flex, v_flex};
 use tbt_core::Micros;
-use tbt_store::{BucketGroup, ModelStats, QueryFilter};
+use tbt_store::{BucketGroup, ModelStats, QueryFilter, TokenSums};
 
 use super::{Loadable, spawn_load};
 use crate::app_state::{AppState, AppStateEvent};
-use crate::charts::format::{fmt_count, fmt_micros, fmt_tokens, fmt_usd, micros_to_usd};
+use crate::charts::format::{fmt_count, fmt_micros, fmt_pct, fmt_tokens, fmt_usd, micros_to_usd};
 use crate::charts::time::{bucket_label, bucket_starts, bucket_title, pivot, time_zone};
 use crate::charts::{
     BarChart, ChartTheme, Hover, LineChart, LineMode, Series, ValueKind, bar_chart, legend,
     line_chart,
 };
 use crate::data::{self, DataSource, NO_DATA_MESSAGE};
-use crate::palette::categorical;
+use crate::palette::{TokenKind, categorical};
 use crate::ui::{self, Col};
 
 pub const TOP_MODELS: usize = 7;
@@ -49,6 +49,29 @@ pub fn rates(m: &ModelStats) -> Rates {
         prompt: per_mtok(m.cost, t.input + t.cache_write + t.cache_read),
         output: per_mtok(m.cost, t.output),
     }
+}
+
+pub const TYPE_ORDER: [TokenKind; 4] = [
+    TokenKind::Input,
+    TokenKind::CacheRead,
+    TokenKind::CacheWrite,
+    TokenKind::Output,
+];
+
+pub fn type_shares(t: &TokenSums) -> Vec<(TokenKind, u64, f64)> {
+    let total = t.total();
+    TYPE_ORDER
+        .iter()
+        .map(|&k| {
+            let n = k.of(t);
+            let share = if total == 0 {
+                0.0
+            } else {
+                n as f64 / total as f64
+            };
+            (k, n, share)
+        })
+        .collect()
 }
 
 pub fn rank_models(mut models: Vec<ModelStats>) -> Vec<ModelStats> {
@@ -119,6 +142,7 @@ pub struct ModelsData {
     pub cost: BarChart,
     pub tokens: LineChart,
     pub rows: Vec<ModelRow>,
+    pub type_totals: TokenSums,
     pub cost_total: Micros,
     pub savings: Micros,
     pub no_data: bool,
@@ -170,6 +194,14 @@ impl ModelsData {
                 kind: ValueKind::Tokens,
                 mode: LineMode::StackedArea,
             },
+            type_totals: models
+                .iter()
+                .fold(TokenSums::default(), |acc, m| TokenSums {
+                    input: acc.input + m.tokens.input,
+                    output: acc.output + m.tokens.output,
+                    cache_write: acc.cache_write + m.tokens.cache_write,
+                    cache_read: acc.cache_read + m.tokens.cache_read,
+                }),
             cost_total: models.iter().map(|m| m.cost).sum(),
             savings: models.iter().map(|m| m.cache_savings).sum(),
             rows: models
@@ -291,6 +323,43 @@ impl ModelsPage {
         ui::table(&cols, rows, cx).into_any_element()
     }
 
+    fn render_types(&self, d: &ModelsData, cx: &App) -> AnyElement {
+        let t = cx.theme();
+        let shares = type_shares(&d.type_totals);
+        let bar = h_flex()
+            .w_full()
+            .h(px(8.))
+            .gap(px(2.))
+            .overflow_hidden()
+            .children(shares.iter().filter(|(_, n, _)| *n > 0).map(|(k, _, f)| {
+                div()
+                    .h_full()
+                    .w(relative(*f as f32))
+                    .min_w(px(3.))
+                    .rounded(px(2.))
+                    .bg(k.color())
+            }));
+        let legend =
+            h_flex()
+                .flex_wrap()
+                .gap_x_4()
+                .gap_y_1()
+                .text_xs()
+                .children(shares.iter().map(|(k, n, f)| {
+                    h_flex()
+                        .gap_1p5()
+                        .items_center()
+                        .child(ui::swatch(k.color()))
+                        .child(div().text_color(t.muted_foreground).child(k.label()))
+                        .child(div().text_color(t.foreground).child(fmt_tokens(*n)))
+                        .child(div().text_color(t.muted_foreground).child(fmt_pct(*f)))
+                }));
+        ui::card("Tokens by type", cx)
+            .child(bar)
+            .child(legend)
+            .into_any_element()
+    }
+
     fn render_ready(&self, d: &ModelsData, cx: &App) -> AnyElement {
         let theme = ChartTheme::from_cx(cx);
         let muted = cx.theme().muted_foreground;
@@ -335,6 +404,7 @@ impl ModelsPage {
                             ),
                     ),
             )
+            .child(self.render_types(d, cx))
             .child(
                 ui::card("Models in range", cx)
                     .child(ui::muted_text(summary, cx))
@@ -430,6 +500,26 @@ mod tests {
     }
 
     #[test]
+    fn type_shares_sum_to_one_in_display_order() {
+        let t = TokenSums {
+            input: 1,
+            output: 1,
+            cache_write: 0,
+            cache_read: 2,
+        };
+        let s = type_shares(&t);
+        let kinds: Vec<TokenKind> = s.iter().map(|x| x.0).collect();
+        assert_eq!(kinds, TYPE_ORDER);
+        assert_eq!(s[1], (TokenKind::CacheRead, 2, 0.5));
+        assert!((s.iter().map(|x| x.2).sum::<f64>() - 1.0).abs() < 1e-12);
+        assert!(
+            type_shares(&TokenSums::default())
+                .iter()
+                .all(|x| x.2 == 0.0)
+        );
+    }
+
+    #[test]
     fn ranking_puts_unpriced_models_after_priced_by_tokens() {
         let t = |n| TokenSums {
             input: n,
@@ -488,6 +578,7 @@ mod tests {
         let tokens: f64 = d.tokens.series.iter().flat_map(|s| s.values.iter()).sum();
         let table_tokens: u64 = d.rows.iter().map(|r| r.stats.tokens.total()).sum();
         assert_eq!(tokens as u64, table_tokens);
+        assert_eq!(d.type_totals.total(), table_tokens);
         assert!(d.cost.series.len() <= TOP_MODELS + 1);
         assert!(
             d.rows
