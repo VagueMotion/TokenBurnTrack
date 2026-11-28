@@ -255,6 +255,10 @@ impl SettingsPage {
         page
     }
 
+    pub fn uses_filters(&self) -> bool {
+        self.tab == Tab::ImportExport
+    }
+
     fn editable(&self) -> bool {
         self.data.db_path().is_some()
     }
