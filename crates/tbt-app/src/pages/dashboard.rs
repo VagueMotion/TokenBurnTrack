@@ -304,8 +304,7 @@ fn kpi_tile(
 ) -> impl IntoElement {
     let t = cx.theme();
     v_flex()
-        .flex_1()
-        .min_w(px(150.))
+        .w_full()
         .gap_1()
         .p_4()
         .rounded_lg()
@@ -372,10 +371,8 @@ impl DashboardPage {
         let t = cx.theme();
         let fg = t.foreground;
         let k = &d.kpi;
-        let tiles = h_flex()
-            .items_stretch()
+        let tiles = v_flex()
             .gap_3()
-            .flex_wrap()
             .child(kpi_tile(
                 "Cost in range",
                 fmt_micros(k.cost),
@@ -527,12 +524,10 @@ impl DashboardPage {
             Metric::Tokens => ("Tokens by harness", "Tokens by type"),
         };
 
-        v_flex()
+        let content = v_flex()
             .gap_4()
-            .p_4()
-            .text_color(fg)
-            .child(tiles)
-            .child(toggle)
+            .pr_3()
+            .pb_4()
             .child(
                 ui::card(harness_title, cx).child(cost_legend).child(
                     bar_chart(harness.clone(), self.hovers.cost.clone(), theme)
@@ -553,7 +548,36 @@ impl DashboardPage {
                 theme,
                 cx,
             )))
-            .child(h_flex().gap_4().items_start().child(models).child(projects))
+            .child(h_flex().gap_4().items_start().child(models).child(projects));
+
+        h_flex()
+            .size_full()
+            .items_start()
+            .gap_4()
+            .pt_4()
+            .pl_4()
+            .text_color(fg)
+            .child(
+                div()
+                    .flex_none()
+                    .w(px(210.))
+                    .h_full()
+                    .child(ui::page_scroll("dashboard-kpis", tiles.pb_4())),
+            )
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .gap_4()
+                    .child(toggle.flex_none())
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_h_0()
+                            .child(ui::page_scroll("dashboard-scroll", content)),
+                    ),
+            )
             .into_any_element()
     }
 }
@@ -568,9 +592,9 @@ impl Render for DashboardPage {
             Loadable::Loading => ui::status_message("Loading…", cx),
             Loadable::Failed(e) => ui::status_message(format!("Could not load: {e}"), cx),
             Loadable::Ready(d) if d.no_data => ui::status_message(NO_DATA_MESSAGE, cx),
-            Loadable::Ready(d) => self.render_ready(d, cx),
+            Loadable::Ready(d) => return self.render_ready(d, cx),
         };
-        ui::page_scroll("dashboard-scroll", body)
+        ui::page_scroll("dashboard-scroll", body).into_any_element()
     }
 }
 
