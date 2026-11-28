@@ -801,3 +801,44 @@ pub fn window_size_for(screen: Option<gpui::Size<gpui::Pixels>>) -> gpui::Size<g
 fn area(s: &gpui::Size<gpui::Pixels>) -> f32 {
     s.width.as_f32() * s.height.as_f32()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::data::{self, MockData};
+    use gpui::{Modifiers, TestAppContext, VisualTestContext, point};
+
+    #[gpui::test]
+    fn top_bar_metric_toggle_switches_the_dashboard(cx: &mut TestAppContext) {
+        cx.update(gpui_component::init);
+        let mut workspace = None;
+        let window = cx.update(|cx| {
+            cx.open_window(Default::default(), |window, cx| {
+                let data = Arc::new(MockData::new(7, data::now()));
+                let view = cx
+                    .new(|cx| Workspace::new(data, SyncSource::Mock, Page::Dashboard, window, cx));
+                workspace = Some(view.clone());
+                cx.new(|cx| gpui_component::Root::new(view, window, cx))
+            })
+            .unwrap()
+        });
+        let workspace = workspace.unwrap();
+        let mut cx = VisualTestContext::from_window(window.into(), cx);
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let metric = |cx: &mut VisualTestContext| {
+            cx.update(|_, cx| {
+                workspace
+                    .read(cx)
+                    .dashboard
+                    .as_ref()
+                    .map(|d| d.read(cx).metric())
+            })
+        };
+        assert_eq!(metric(&mut cx), Some(Metric::Cost));
+
+        let toggle = cx.debug_bounds("dashboard-metric").unwrap();
+        let tokens = point(toggle.right() - px(12.), toggle.center().y);
+        cx.simulate_click(tokens, Modifiers::default());
+        assert_eq!(metric(&mut cx), Some(Metric::Tokens));
+    }
+}
