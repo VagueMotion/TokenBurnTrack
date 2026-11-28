@@ -7,8 +7,7 @@ use gpui::{
     AnyElement, App, Context, Entity, Hsla, IntoElement, ParentElement, Render, SharedString,
     Styled, Subscription, Task, Window, div, px,
 };
-use gpui_component::button::{Button, ButtonVariants};
-use gpui_component::{ActiveTheme, Selectable, Sizable, StyledExt, h_flex, v_flex};
+use gpui_component::{ActiveTheme, StyledExt, h_flex, v_flex};
 use jiff::SignedDuration;
 use tbt_core::HarnessId;
 use tbt_store::{BucketGroup, BucketSize, KpiSummary, ModelStats, ProjectStats, QueryFilter};
@@ -284,6 +283,16 @@ impl DashboardPage {
         page
     }
 
+    pub fn metric(&self) -> Metric {
+        self.metric.get()
+    }
+
+    pub fn set_metric(&mut self, metric: Metric, cx: &mut Context<Self>) {
+        self.metric.set(metric);
+        self.heat_metric.set(metric.heat_metric());
+        cx.notify();
+    }
+
     pub fn reload(&mut self, cx: &mut Context<Self>) {
         let filter = self.app_state.read(cx).query_filter(data::now());
         let data = self.data.clone();
@@ -499,26 +508,6 @@ impl DashboardPage {
                     .collect()
             });
 
-        let toggle = h_flex()
-            .justify_center()
-            .gap_1()
-            .children(Metric::ALL.into_iter().map(|m| {
-                let cell = self.metric.clone();
-                let heat = self.heat_metric.clone();
-                Button::new(SharedString::from(format!(
-                    "dashboard-metric-{}",
-                    m.label()
-                )))
-                .small()
-                .ghost()
-                .selected(metric == m)
-                .label(m.label())
-                .on_click(move |_, window, _| {
-                    cell.set(m);
-                    heat.set(m.heat_metric());
-                    window.refresh();
-                })
-            }));
         let (harness_title, type_title) = match metric {
             Metric::Cost => ("Cost by harness", "Cost by type"),
             Metric::Tokens => ("Tokens by harness", "Tokens by type"),
@@ -565,18 +554,11 @@ impl DashboardPage {
                     .child(ui::page_scroll("dashboard-kpis", tiles.pb_4())),
             )
             .child(
-                v_flex()
+                div()
                     .flex_1()
                     .min_w_0()
                     .h_full()
-                    .gap_4()
-                    .child(toggle.flex_none())
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_h_0()
-                            .child(ui::page_scroll("dashboard-scroll", content)),
-                    ),
+                    .child(ui::page_scroll("dashboard-scroll", content)),
             )
             .into_any_element()
     }

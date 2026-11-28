@@ -83,9 +83,10 @@ fn run_ingests_fixtures_and_signals_data_changed() {
     let mut state = AppState::new("UTC".to_owned());
     state.syncing = true;
     assert!(state.apply_sync_result(&result));
+    assert_eq!(state.sync_status(Timestamp::now()), "just now");
     assert_eq!(
-        state.sync_status(Timestamp::now()),
-        format!("Synced just now · +{} events", run.events_new)
+        state.sync_tooltip(Timestamp::now()),
+        Some(format!("Last sync just now · +{} events", run.events_new))
     );
 
     let again = core.run(RunTrigger::Manual);
@@ -95,8 +96,8 @@ fn run_ingests_fixtures_and_signals_data_changed() {
     assert_eq!(second.events_new, 0);
     assert!(state.apply_sync_result(&again));
     assert_eq!(
-        state.sync_status(Timestamp::now()),
-        "Synced just now · +0 events"
+        state.sync_tooltip(Timestamp::now()).as_deref(),
+        Some("Last sync just now · +0 events")
     );
 }
 

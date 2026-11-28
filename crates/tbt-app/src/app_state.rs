@@ -261,11 +261,7 @@ impl AppState {
         }
         match &self.last_sync {
             None => "Never synced".to_owned(),
-            Some(s) => format!(
-                "Synced {} · +{}",
-                relative_time(now, s.finished_at),
-                events_label(s.events_new)
-            ),
+            Some(s) => relative_time(now, s.finished_at),
         }
     }
 
@@ -283,7 +279,9 @@ impl AppState {
                     .to_owned(),
             );
         }
-        let error = self.current_error()?;
+        let Some(error) = self.current_error() else {
+            return last;
+        };
         Some(match last {
             Some(last) if self.sync_error.is_some() => format!("{error}\n\n{last}"),
             _ => error.to_owned(),
@@ -498,10 +496,16 @@ mod tests {
             error: None,
         };
         s.last_sync = LastSync::from_run(&run);
-        assert_eq!(s.sync_status(now), "Synced 19 min ago · +42 events");
-        assert_eq!(s.sync_tooltip(now), None);
+        assert_eq!(s.sync_status(now), "19 min ago");
+        assert_eq!(
+            s.sync_tooltip(now).as_deref(),
+            Some("Last sync 19 min ago · +42 events")
+        );
         s.last_sync.as_mut().unwrap().events_new = 1;
-        assert_eq!(s.sync_status(now), "Synced 19 min ago · +1 event");
+        assert_eq!(
+            s.sync_tooltip(now).as_deref(),
+            Some("Last sync 19 min ago · +1 event")
+        );
         s.syncing = true;
         assert_eq!(s.sync_status(now), "Syncing…");
         assert_eq!(relative_time(now, now), "just now");
@@ -537,7 +541,7 @@ mod tests {
         s.syncing = true;
         assert!(s.apply_sync_result(&finished(42, None)));
         assert!(!s.syncing && !s.daemon_busy);
-        assert_eq!(s.sync_status(now), "Synced 3 min ago · +42 events");
+        assert_eq!(s.sync_status(now), "3 min ago");
 
         assert!(!s.apply_sync_result(&SyncResult::Failed(
             "cannot open database\ncaused by: disk full".into()
