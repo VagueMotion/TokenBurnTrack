@@ -21,7 +21,6 @@ use crate::collector_bridge::{CollectorBridge, SyncSource};
 use crate::data::DataSource;
 use crate::pages::Page;
 use crate::pages::dashboard::{DashboardPage, Metric};
-use crate::pages::harnesses::HarnessesPage;
 use crate::pages::models::ModelsPage;
 use crate::pages::projects::ProjectsPage;
 use crate::pages::session_detail::SessionDetailPage;
@@ -177,7 +176,6 @@ impl Workspace {
             Page::Sessions => cx.new(|cx| SessionsPage::new(s, d, window, cx)).into(),
             Page::Models => cx.new(|cx| ModelsPage::new(s, d, window, cx)).into(),
             Page::Projects => cx.new(|cx| ProjectsPage::new(s, d, window, cx)).into(),
-            Page::Harnesses => cx.new(|cx| HarnessesPage::new(s, d, window, cx)).into(),
             Page::Settings => cx.new(|cx| SettingsPage::new(s, d, window, cx)).into(),
         };
         self.views.push((page, view.clone()));

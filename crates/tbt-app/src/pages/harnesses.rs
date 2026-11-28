@@ -688,7 +688,6 @@ impl HarnessesPage {
             .collect();
         v_flex()
             .gap_3()
-            .p_4()
             .child(header)
             .when(cards.is_empty(), |el| {
                 el.child(ui::muted_text(
@@ -704,12 +703,13 @@ impl HarnessesPage {
 
 impl Render for HarnessesPage {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let body = match &self.state {
-            Loadable::Loading => ui::status_message("Loading…", cx),
-            Loadable::Failed(e) => ui::status_message(format!("Could not load: {e}"), cx),
+        match &self.state {
+            Loadable::Loading => ui::muted_text("Loading…", cx).into_any_element(),
+            Loadable::Failed(e) => {
+                ui::muted_text(format!("Could not load: {e}"), cx).into_any_element()
+            }
             Loadable::Ready(d) => self.render_ready(d, cx),
-        };
-        ui::page_scroll("harnesses-scroll", body)
+        }
     }
 }
 
