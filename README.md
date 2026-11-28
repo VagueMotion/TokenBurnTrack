@@ -18,6 +18,15 @@
   local database and shown in one desktop app.
 </p>
 
+<p align="center">
+  <a href="#-quick-start">Install</a> ·
+  <a href="#-how-it-works">How it works</a> ·
+  <a href="#-features">Features</a> ·
+  <a href="#-supported-harnesses">Harnesses</a> ·
+  <a href="#-privacy">Privacy</a> ·
+  <a href="docs/configuration.md">Configuration</a>
+</p>
+
 > [!NOTE]
 > Your usage data never leaves your machine. TokenBurnTrack only reads the agents' log
 > files, and keeps your history after the agents delete or rotate them.
@@ -91,6 +100,15 @@ install -Dm755 target/release/tbt-daemon ~/.local/bin/tbt-daemon
 System dependencies, what `install` writes, the daemon options, tests and release
 builds are in [docs/install.md](docs/install.md). Settings are in
 [docs/configuration.md](docs/configuration.md).
+
+## 🧭 How it works
+
+1. **Read.** Adapters read the local logs of your coding agents. The logs are never
+   modified.
+2. **Store.** Every API call becomes a row in a local SQLite database, priced at the
+   rate that applied on that day.
+3. **Show.** The desktop app charts cost and tokens by harness, model, project and
+   session. `tbt-daemon` can keep collecting while the app is closed.
 
 ## ✨ Features
 
