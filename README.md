@@ -14,6 +14,10 @@
 </p>
 
 <p align="center">
+  <img src="docs/images/demo.gif" alt="Demo: the dashboard, the cost and tokens toggle, models, projects and sessions" width="900">
+</p>
+
+<p align="center">
   See what your AI coding agents cost: token usage and spend from their own logs, kept in a
   local database and shown in one desktop app.
 </p>
@@ -22,6 +26,7 @@
   <a href="#-quick-start">Install</a> ·
   <a href="#-how-it-works">How it works</a> ·
   <a href="#-features">Features</a> ·
+  <a href="#-screenshots">Screenshots</a> ·
   <a href="#-supported-harnesses">Harnesses</a> ·
   <a href="#-privacy">Privacy</a> ·
   <a href="docs/configuration.md">Configuration</a>
@@ -128,6 +133,14 @@ builds are in [docs/install.md](docs/install.md). Settings are in
 - **Background collector.** `tbt-daemon` runs from a systemd user timer, a launchd agent
   or a Windows scheduled task, and shares a lock with the app so only one ingests at a
   time.
+
+## 🖼️ Screenshots
+
+| Models | Sessions |
+|---|---|
+| <img src="docs/images/models.png" alt="Models page with cost and tokens by model"> | <img src="docs/images/sessions.png" alt="Sessions table"> |
+
+The screenshots use anonymized fixture data.
 
 ## 🔌 Supported harnesses
 
