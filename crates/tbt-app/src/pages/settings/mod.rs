@@ -25,36 +25,34 @@ use crate::app_state::{AppState, AppStateEvent};
 use crate::background::Started;
 use crate::data::{self, DataSource};
 use crate::export::{self, Dataset, Format};
+use crate::pages::harnesses::HarnessesPage;
 use crate::ui;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Tab {
     General,
     Prices,
-    Import,
-    Adapters,
-    Export,
+    Harnesses,
+    ImportExport,
     About,
 }
 
 impl Tab {
     /// Display order of the tab strip; the first entry is the one the page opens on.
-    const ALL: [Tab; 6] = [
+    const ALL: [Tab; 5] = [
         Tab::General,
         Tab::Prices,
-        Tab::Import,
-        Tab::Adapters,
-        Tab::Export,
+        Tab::Harnesses,
+        Tab::ImportExport,
         Tab::About,
     ];
 
     fn label(self) -> &'static str {
         match self {
             Tab::Prices => "Prices",
-            Tab::Import => "LiteLLM import",
             Tab::General => "General",
-            Tab::Adapters => "Generic JSONL",
-            Tab::Export => "Export",
+            Tab::Harnesses => "Harnesses",
+            Tab::ImportExport => "Import & export",
             Tab::About => "About",
         }
     }
@@ -129,6 +127,7 @@ pub struct SettingsPage {
     generic_check: Option<Result<Checked, String>>,
     export_path: Entity<InputState>,
     export_dataset: Dataset,
+    harnesses: Entity<HarnessesPage>,
     _load: Task<()>,
     _write: Task<()>,
     _side: Task<()>,
@@ -207,6 +206,11 @@ impl SettingsPage {
         let default_export = default_export_path(Dataset::Sessions);
         set(&export_path, &default_export, window, cx);
 
+        let harnesses = {
+            let (s, d) = (app_state.clone(), data.clone());
+            cx.new(|cx| HarnessesPage::new(s, d, window, cx))
+        };
+
         let subscriptions = vec![
             cx.subscribe(&app_state, |this, _, ev: &AppStateEvent, cx| {
                 if *ev == AppStateEvent::DataChanged {
@@ -241,6 +245,7 @@ impl SettingsPage {
             generic_check: None,
             export_path,
             export_dataset: Dataset::Sessions,
+            harnesses,
             _load: Task::ready(()),
             _write: Task::ready(()),
             _side: Task::ready(()),
@@ -248,6 +253,10 @@ impl SettingsPage {
         };
         page.reload(cx);
         page
+    }
+
+    pub fn uses_filters(&self) -> bool {
+        self.tab == Tab::ImportExport
     }
 
     fn editable(&self) -> bool {

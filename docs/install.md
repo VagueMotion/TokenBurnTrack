@@ -118,7 +118,7 @@ else, grant that folder too: `flatpak override --user --filesystem=<path>/conver
 io.VagueMotion.TokenBurnTrack`.
 
 Roots outside those directories (custom roots, `[[generic_jsonl]]` paths, a
-`CLAUDE_CONFIG_DIR` elsewhere) are not visible until you grant them. The Harnesses page
+`CLAUDE_CONFIG_DIR` elsewhere) are not visible until you grant them. *Settings → Harnesses*
 shows the command:
 
 ```sh

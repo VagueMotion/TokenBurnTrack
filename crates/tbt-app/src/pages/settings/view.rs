@@ -62,11 +62,18 @@ fn source_tag(source: PriceSource) -> impl IntoElement {
 impl SettingsPage {
     pub(super) fn render_page(&self, cx: &mut Context<Self>) -> AnyElement {
         let body = match self.tab {
-            Tab::Prices => self.render_prices(cx),
-            Tab::Import => self.render_import(cx),
+            Tab::Prices => v_flex()
+                .gap_4()
+                .child(self.render_prices(cx))
+                .child(self.render_import(cx))
+                .into_any_element(),
             Tab::General => self.render_general(cx),
-            Tab::Adapters => self.render_generic(cx),
-            Tab::Export => self.render_export(cx),
+            Tab::Harnesses => self.harnesses.clone().into_any_element(),
+            Tab::ImportExport => v_flex()
+                .gap_4()
+                .child(self.render_generic(cx))
+                .child(self.render_export(cx))
+                .into_any_element(),
             Tab::About => self.render_about(cx),
         };
         v_flex()

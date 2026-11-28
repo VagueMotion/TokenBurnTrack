@@ -21,7 +21,6 @@ use crate::collector_bridge::{CollectorBridge, SyncSource};
 use crate::data::DataSource;
 use crate::pages::Page;
 use crate::pages::dashboard::{DashboardPage, Metric};
-use crate::pages::harnesses::HarnessesPage;
 use crate::pages::models::ModelsPage;
 use crate::pages::projects::ProjectsPage;
 use crate::pages::session_detail::SessionDetailPage;
@@ -41,6 +40,7 @@ pub struct Workspace {
     page: Page,
     views: Vec<(Page, AnyView)>,
     dashboard: Option<Entity<DashboardPage>>,
+    settings: Option<Entity<SettingsPage>>,
     detail: Option<(SessionId, AnyView)>,
     sync: Entity<CollectorBridge>,
     calendar: Entity<CalendarState>,
@@ -151,6 +151,7 @@ impl Workspace {
             page: start,
             views: Vec::new(),
             dashboard: None,
+            settings: None,
             detail: None,
             sync,
             calendar,
@@ -177,8 +178,12 @@ impl Workspace {
             Page::Sessions => cx.new(|cx| SessionsPage::new(s, d, window, cx)).into(),
             Page::Models => cx.new(|cx| ModelsPage::new(s, d, window, cx)).into(),
             Page::Projects => cx.new(|cx| ProjectsPage::new(s, d, window, cx)).into(),
-            Page::Harnesses => cx.new(|cx| HarnessesPage::new(s, d, window, cx)).into(),
-            Page::Settings => cx.new(|cx| SettingsPage::new(s, d, window, cx)).into(),
+            Page::Settings => {
+                let page = cx.new(|cx| SettingsPage::new(s, d, window, cx));
+                cx.observe(&page, |_, _, cx| cx.notify()).detach();
+                self.settings = Some(page.clone());
+                page.into()
+            }
         };
         self.views.push((page, view.clone()));
         view
@@ -686,7 +691,10 @@ impl Workspace {
         if state.harnesses.len() > TOP_HARNESSES {
             chips.push(self.render_harness_menu(&state, cx).into_any_element());
         }
-        let filters_apply = self.page.uses_filters();
+        let filters_apply = match (self.page, &self.settings) {
+            (Page::Settings, Some(settings)) => settings.read(cx).uses_filters(),
+            (page, _) => page.uses_filters(),
+        };
         h_flex()
             .w_full()
             .flex_none()
