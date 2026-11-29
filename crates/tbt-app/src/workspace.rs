@@ -429,6 +429,7 @@ impl Workspace {
                     .child(page.label())
             }))
             .child(div().flex_1())
+            .children(self.render_update(cx))
             .child(self.render_sync(cx))
             .child(
                 h_flex()
@@ -458,6 +459,57 @@ impl Workspace {
             .border_color(border)
             .child(self.render_brand(window, cx))
             .child(nav)
+    }
+
+    fn render_update(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        let update = self.app_state.read(cx).available_update.clone()?;
+        let t = cx.theme();
+        let (fg, primary, accent) = (t.sidebar_foreground, t.primary, t.sidebar_accent);
+        let link = !tbt_core::sandbox::in_flatpak();
+        Some(
+            h_flex()
+                .id("update-available")
+                .debug_selector(|| "update-available".into())
+                .gap_2()
+                .items_center()
+                .pl_3()
+                .pr_1()
+                .py_1()
+                .rounded_md()
+                .text_xs()
+                .text_color(primary)
+                .when(link, |d| {
+                    let url = update.url.clone();
+                    d.cursor_pointer()
+                        .hover(move |s| s.bg(accent).text_color(fg))
+                        .on_click(move |_, _, cx| cx.open_url(&url))
+                })
+                .child(Icon::new(IconName::ArrowUp).size_3p5())
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .text_ellipsis()
+                        .child(format!("Update to {}", update.version)),
+                )
+                .child(
+                    Button::new("dismiss-update")
+                        .debug_selector(|| "dismiss-update".into())
+                        .flex_none()
+                        .ghost()
+                        .xsmall()
+                        .icon(IconName::Close)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            cx.stop_propagation();
+                            this.app_state.update(cx, |s, cx| {
+                                s.available_update = None;
+                                cx.notify();
+                            });
+                        })),
+                ),
+        )
     }
 
     fn render_sync(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -781,6 +833,9 @@ pub fn open_main_window(
         },
         |window, cx| {
             let view = cx.new(|cx| Workspace::new(data, sync, start, window, cx));
+            if crate::update::enabled() {
+                crate::update::spawn_check(view.read(cx).app_state().clone(), cx);
+            }
             cx.new(|cx| gpui_component::Root::new(view, window, cx))
         },
     )?;

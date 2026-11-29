@@ -142,6 +142,7 @@ pub struct AppState {
     pub sync_available: bool,
     pub sync_error: Option<String>,
     pub last_sync: Option<LastSync>,
+    pub available_update: Option<crate::update::Update>,
 }
 
 impl EventEmitter<AppStateEvent> for AppState {}
@@ -164,6 +165,7 @@ impl AppState {
             sync_available: false,
             sync_error: None,
             last_sync: None,
+            available_update: None,
         }
     }
 
