@@ -33,6 +33,8 @@ const TOP_HARNESSES: usize = 3;
 const SIDEBAR_WIDTH: f32 = 200.;
 const TITLE_BAR_HEIGHT: f32 = 34.;
 const TOP_BAR_HEIGHT: f32 = 52.;
+const UPDATE_BG: u32 = 0xea580c;
+const UPDATE_BG_HOVER: u32 = 0xc2410c;
 
 pub struct Workspace {
     app_state: Entity<AppState>,
@@ -463,8 +465,6 @@ impl Workspace {
 
     fn render_update(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
         let update = self.app_state.read(cx).available_update.clone()?;
-        let t = cx.theme();
-        let (fg, primary, accent) = (t.sidebar_foreground, t.primary, t.sidebar_accent);
         let link = !tbt_core::sandbox::in_flatpak();
         Some(
             h_flex()
@@ -477,11 +477,13 @@ impl Workspace {
                 .py_1()
                 .rounded_md()
                 .text_xs()
-                .text_color(primary)
+                .font_medium()
+                .bg(gpui::rgb(UPDATE_BG))
+                .text_color(gpui::white())
                 .when(link, |d| {
                     let url = update.url.clone();
                     d.cursor_pointer()
-                        .hover(move |s| s.bg(accent).text_color(fg))
+                        .hover(|s| s.bg(gpui::rgb(UPDATE_BG_HOVER)))
                         .on_click(move |_, _, cx| cx.open_url(&url))
                 })
                 .child(Icon::new(IconName::ArrowUp).size_3p5())
