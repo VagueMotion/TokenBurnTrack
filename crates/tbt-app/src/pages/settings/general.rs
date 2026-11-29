@@ -32,6 +32,7 @@ pub struct GeneralForm {
     pub data_dir: String,
     pub retention_enabled: bool,
     pub retention_days: String,
+    pub check_for_updates: bool,
 }
 
 impl GeneralForm {
@@ -46,6 +47,7 @@ impl GeneralForm {
                 .unwrap_or_default(),
             retention_enabled: cfg.raw_json_retention_days.is_some(),
             retention_days: cfg.raw_json_retention_days.unwrap_or(30).to_string(),
+            check_for_updates: cfg.check_for_updates,
         }
     }
 
@@ -87,6 +89,7 @@ impl GeneralForm {
         cfg.sync_interval_minutes = interval.unwrap_or(cfg.sync_interval_minutes);
         cfg.raw_json_retention_days = retention;
         cfg.data_dir = data_dir;
+        cfg.check_for_updates = self.check_for_updates;
         Ok(())
     }
 }
@@ -119,6 +122,7 @@ mod tests {
             data_dir: Some(PathBuf::from("/data/tbt")),
             raw_json_retention_days: Some(7),
             generic_jsonl: Vec::new(),
+            check_for_updates: false,
         };
         let form = GeneralForm::from_config(&cfg);
         assert_eq!(form.sync_interval, "15");
@@ -190,6 +194,7 @@ mod tests {
             data_dir: String::new(),
             retention_enabled: true,
             retention_days: "90".into(),
+            check_for_updates: false,
         };
         form.apply(&mut cfg).unwrap();
         cfg.save(&path).unwrap();
@@ -199,6 +204,7 @@ mod tests {
         assert_eq!(back.privacy, PrivacyLevel::Off);
         assert_eq!(back.sync_interval_minutes, 30);
         assert_eq!(back.raw_json_retention_days, Some(90));
+        assert!(!back.check_for_updates);
         assert_eq!(GeneralForm::from_config(&back), form);
     }
 }

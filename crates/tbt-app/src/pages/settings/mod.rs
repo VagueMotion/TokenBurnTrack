@@ -103,6 +103,7 @@ struct GeneralInputs {
     data_dir: Entity<InputState>,
     privacy: PrivacyLevel,
     retention_on: bool,
+    check_updates: bool,
     errors: Vec<String>,
 }
 
@@ -190,6 +191,7 @@ impl SettingsPage {
             data_dir: input(window, cx, "default"),
             privacy: form.privacy,
             retention_on: form.retention_enabled,
+            check_updates: form.check_for_updates,
             errors: Vec::new(),
         };
         set(&general.interval, &form.sync_interval, window, cx);
@@ -545,6 +547,7 @@ impl SettingsPage {
             data_dir: value(&g.data_dir, cx),
             retention_enabled: g.retention_on,
             retention_days: value(&g.retention, cx),
+            check_for_updates: g.check_updates,
         };
         let mut cfg = match CollectorConfig::load(&path) {
             Ok(cfg) => cfg,
