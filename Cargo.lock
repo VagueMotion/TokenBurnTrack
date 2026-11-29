@@ -6924,7 +6924,7 @@ dependencies = [
 
 [[package]]
 name = "tbt-adapters"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "insta",
  "jiff",
@@ -6941,7 +6941,7 @@ dependencies = [
 
 [[package]]
 name = "tbt-app"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "anyhow",
  "ashpd",
@@ -6969,7 +6969,7 @@ dependencies = [
 
 [[package]]
 name = "tbt-collector"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "anyhow",
  "crossbeam-channel",
@@ -6991,7 +6991,7 @@ dependencies = [
 
 [[package]]
 name = "tbt-core"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "blake3",
  "insta",
@@ -7005,7 +7005,7 @@ dependencies = [
 
 [[package]]
 name = "tbt-daemon"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "anyhow",
  "clap",
@@ -7026,7 +7026,7 @@ dependencies = [
 
 [[package]]
 name = "tbt-pricing"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "globset",
  "jiff",
@@ -7041,7 +7041,7 @@ dependencies = [
 
 [[package]]
 name = "tbt-store"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "directories",
  "jiff",
