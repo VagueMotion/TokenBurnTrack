@@ -64,8 +64,8 @@ impl SettingsPage {
         let body = match self.tab {
             Tab::Prices => v_flex()
                 .gap_4()
-                .child(self.render_prices(cx))
                 .child(self.render_import(cx))
+                .child(self.render_prices(cx))
                 .into_any_element(),
             Tab::General => self.render_general(cx),
             Tab::Harnesses => self.harnesses.clone().into_any_element(),
