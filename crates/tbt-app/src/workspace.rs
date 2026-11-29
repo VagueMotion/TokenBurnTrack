@@ -33,8 +33,9 @@ const TOP_HARNESSES: usize = 3;
 const SIDEBAR_WIDTH: f32 = 200.;
 const TITLE_BAR_HEIGHT: f32 = 34.;
 const TOP_BAR_HEIGHT: f32 = 52.;
-const UPDATE_BG: u32 = 0xea580c;
-const UPDATE_BG_HOVER: u32 = 0xc2410c;
+const UPDATE_FG: u32 = 0xfb923c;
+const UPDATE_BG: u32 = 0xea580c26;
+const UPDATE_BG_HOVER: u32 = 0xea580c40;
 
 pub struct Workspace {
     app_state: Entity<AppState>,
@@ -477,13 +478,12 @@ impl Workspace {
                 .py_1()
                 .rounded_md()
                 .text_xs()
-                .font_medium()
-                .bg(gpui::rgb(UPDATE_BG))
-                .text_color(gpui::white())
+                .bg(gpui::rgba(UPDATE_BG))
+                .text_color(gpui::rgb(UPDATE_FG))
                 .when(link, |d| {
                     let url = update.url.clone();
                     d.cursor_pointer()
-                        .hover(|s| s.bg(gpui::rgb(UPDATE_BG_HOVER)))
+                        .hover(|s| s.bg(gpui::rgba(UPDATE_BG_HOVER)))
                         .on_click(move |_, _, cx| cx.open_url(&url))
                 })
                 .child(Icon::new(IconName::ArrowUp).size_3p5())
