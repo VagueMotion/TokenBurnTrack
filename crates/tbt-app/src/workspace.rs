@@ -33,6 +33,9 @@ const TOP_HARNESSES: usize = 3;
 const SIDEBAR_WIDTH: f32 = 200.;
 const TITLE_BAR_HEIGHT: f32 = 34.;
 const TOP_BAR_HEIGHT: f32 = 52.;
+const UPDATE_FG: u32 = 0xfb923c;
+const UPDATE_BG: u32 = 0xea580c26;
+const UPDATE_BG_HOVER: u32 = 0xea580c40;
 
 pub struct Workspace {
     app_state: Entity<AppState>,
@@ -429,6 +432,7 @@ impl Workspace {
                     .child(page.label())
             }))
             .child(div().flex_1())
+            .children(self.render_update(cx))
             .child(self.render_sync(cx))
             .child(
                 h_flex()
@@ -458,6 +462,56 @@ impl Workspace {
             .border_color(border)
             .child(self.render_brand(window, cx))
             .child(nav)
+    }
+
+    fn render_update(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        let update = self.app_state.read(cx).available_update.clone()?;
+        let link = !tbt_core::sandbox::in_flatpak();
+        Some(
+            h_flex()
+                .id("update-available")
+                .debug_selector(|| "update-available".into())
+                .gap_2()
+                .items_center()
+                .pl_3()
+                .pr_1()
+                .py_1()
+                .rounded_md()
+                .text_xs()
+                .bg(gpui::rgba(UPDATE_BG))
+                .text_color(gpui::rgb(UPDATE_FG))
+                .when(link, |d| {
+                    let url = update.url.clone();
+                    d.cursor_pointer()
+                        .hover(|s| s.bg(gpui::rgba(UPDATE_BG_HOVER)))
+                        .on_click(move |_, _, cx| cx.open_url(&url))
+                })
+                .child(Icon::new(IconName::ArrowUp).size_3p5())
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .text_ellipsis()
+                        .child(format!("Update to {}", update.version)),
+                )
+                .child(
+                    Button::new("dismiss-update")
+                        .debug_selector(|| "dismiss-update".into())
+                        .flex_none()
+                        .ghost()
+                        .xsmall()
+                        .icon(IconName::Close)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            cx.stop_propagation();
+                            this.app_state.update(cx, |s, cx| {
+                                s.available_update = None;
+                                cx.notify();
+                            });
+                        })),
+                ),
+        )
     }
 
     fn render_sync(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -781,6 +835,9 @@ pub fn open_main_window(
         },
         |window, cx| {
             let view = cx.new(|cx| Workspace::new(data, sync, start, window, cx));
+            if crate::update::enabled() {
+                crate::update::spawn_check(view.read(cx).app_state().clone(), cx);
+            }
             cx.new(|cx| gpui_component::Root::new(view, window, cx))
         },
     )?;

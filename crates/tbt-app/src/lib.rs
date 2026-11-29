@@ -8,6 +8,7 @@ pub mod export;
 pub mod pages;
 pub mod palette;
 pub mod ui;
+pub mod update;
 pub mod workspace;
 
 use std::path::PathBuf;

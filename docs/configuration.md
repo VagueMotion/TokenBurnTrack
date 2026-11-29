@@ -8,6 +8,7 @@ privacy = "metadata_only"        # off | metadata_only | truncated_preview
 sync_interval_minutes = 60       # app scheduler and long-running daemon
 # data_dir = "/path/to/data"     # default: $XDG_DATA_HOME/tokenburntrack
 # raw_json_retention_days = 30   # drop the stored raw usage JSON of events older than N days
+check_for_updates = true         # app asks GitHub for the latest release at startup
 
 [[generic_jsonl]]
 id = "llm_proxy"

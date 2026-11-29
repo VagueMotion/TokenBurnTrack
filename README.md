@@ -189,8 +189,10 @@ Message content depends on the `privacy` setting:
 | `metadata_only` (default) | role, kind, tool name, timestamps; no text |
 | `truncated_preview` | the above plus the first 280 characters of the text |
 
-Nothing is sent anywhere. The only network access is the optional LiteLLM price import,
-which downloads the public price list when you click it in Settings. The systemd unit
+No usage data is sent anywhere. The app makes two kinds of request: at startup it asks
+GitHub for the latest release to tell you about a new version (turn this off in
+Settings → General or with `check_for_updates = false`), and the optional LiteLLM price
+import downloads the public price list when you click it in Settings. The systemd unit
 runs the daemon without network access.
 
 ## 📄 License

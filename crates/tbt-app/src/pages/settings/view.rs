@@ -768,6 +768,15 @@ impl SettingsPage {
             )
             .child(retention)
             .child(
+                Checkbox::new("check-updates")
+                    .checked(g.check_updates)
+                    .label("Check GitHub for a new version when the app starts")
+                    .on_click(cx.listener(|this, checked: &bool, _, cx| {
+                        this.general.check_updates = *checked;
+                        cx.notify();
+                    })),
+            )
+            .child(
                 v_flex()
                     .gap_1()
                     .child(label("Data directory override", cx))
