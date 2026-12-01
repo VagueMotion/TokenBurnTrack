@@ -23,6 +23,7 @@ default = [
     "gemini_cli",
     "grok_build",
     "pi",
+    "oh_my_pi",
     "generic_jsonl",
 ]
 claude_code = []
@@ -40,6 +41,7 @@ hermes_agent = ["dep:rusqlite"]
 gemini_cli = []
 grok_build = []
 pi = []
+oh_my_pi = []
 generic_jsonl = []
 
 [dependencies]

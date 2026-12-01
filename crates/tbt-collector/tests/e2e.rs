@@ -776,8 +776,9 @@ fn wave2_database_continues_with_current_code_and_matches_a_fresh_backfill() {
         + golden()["goose"]
         + golden()["deepseek_harness"]
         + golden()["openclaw"]
-        + golden()["hermes_agent"];
-    let new_sources = 3 + 4 + 2 + 3 + 3 + 1 + 1 + 5 + 2 + 2;
+        + golden()["hermes_agent"]
+        + golden()["oh_my_pi"];
+    let new_sources = 3 + 4 + 2 + 3 + 3 + 1 + 1 + 5 + 2 + 2 + 4;
     assert_eq!(
         w.env.count("SELECT count(*) FROM usage_event"),
         GOLDEN_TOTAL as i64 - added_since

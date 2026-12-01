@@ -478,3 +478,7 @@ Format notes:
 ## pi (`pi/`)
 
 Synthetic, built from upstream docs and source. See `pi/README.md`.
+
+## oh-my-pi (`oh_my_pi/`)
+
+Synthetic, built from upstream source. See `oh_my_pi/README.md`.

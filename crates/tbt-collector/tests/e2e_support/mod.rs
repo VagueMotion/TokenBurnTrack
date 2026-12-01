@@ -34,6 +34,7 @@ pub const BUILTIN_SETS: &[(HarnessId, &str)] = &[
     (HarnessId::DEEPSEEK_HARNESS, "deepseek_harness/v4/sessions"),
     (HarnessId::OPENCLAW, "openclaw/2026.11.12/state"),
     (HarnessId::HERMES_AGENT, "hermes_agent/2026.12.1/home"),
+    (HarnessId::OH_MY_PI, "oh_my_pi/19.4.0/sessions"),
 ];
 
 pub const GENERIC_SETS: &[(&str, &str)] = &[
@@ -55,14 +56,15 @@ pub const GOLDEN: &[(&str, i64)] = &[
     (IN_HOUSE, 4),
     (LLM_PROXY, 6),
     ("lmstudio", 4),
+    ("oh_my_pi", 7),
     ("openclaw", 6),
     ("opencode", 33),
     ("pi", 6),
     ("zed", 4),
 ];
 
-pub const GOLDEN_TOTAL: u64 = 703;
-pub const SOURCES: u64 = 52;
+pub const GOLDEN_TOTAL: u64 = 710;
+pub const SOURCES: u64 = 56;
 
 pub const KNOWN_WARNINGS: &[(&str, &str, u64, &str)] = &[
     (

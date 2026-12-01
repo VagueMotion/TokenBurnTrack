@@ -175,6 +175,7 @@ fn config_saved_while_running_applies_to_the_next_run() {
             HarnessId::DEEPSEEK_HARNESS,
             HarnessId::OPENCLAW,
             HarnessId::HERMES_AGENT,
+            HarnessId::OH_MY_PI,
         ] {
             store.register_harness(&id, id.as_str()).unwrap();
             store.set_harness_enabled(&id, false).unwrap();

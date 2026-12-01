@@ -77,6 +77,11 @@ const FIXTURE_SETS: &[FixtureSet] = &[
         split_jsonl: false,
     },
     FixtureSet {
+        adapter: oh_my_pi,
+        root: "oh_my_pi/19.4.0/sessions",
+        split_jsonl: true,
+    },
+    FixtureSet {
         adapter: cursor,
         root: "cursor/3.31.15/User/globalStorage",
         split_jsonl: false,
@@ -121,6 +126,10 @@ fn openclaw() -> Arc<dyn HarnessAdapter> {
 
 fn hermes_agent() -> Arc<dyn HarnessAdapter> {
     Arc::new(tbt_adapters::HermesAgentAdapter::new())
+}
+
+fn oh_my_pi() -> Arc<dyn HarnessAdapter> {
+    Arc::new(tbt_adapters::OhMyPiAdapter::new())
 }
 
 fn cursor() -> Arc<dyn HarnessAdapter> {
@@ -309,6 +318,7 @@ fn reference_matches_golden_counts() {
             ("goose", 7),
             ("hermes_agent", 7),
             ("lmstudio", 4),
+            ("oh_my_pi", 7),
             ("openclaw", 6),
             ("opencode", 33),
             ("zed", 4),

@@ -43,6 +43,7 @@ pub fn harness_label(id: &HarnessId) -> String {
         "deepseek_harness" => "DeepSeek Harness".to_owned(),
         "openclaw" => "OpenClaw".to_owned(),
         "hermes_agent" => "Hermes Agent".to_owned(),
+        "oh_my_pi" => "oh-my-pi".to_owned(),
         other => other.to_owned(),
     }
 }

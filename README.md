@@ -153,6 +153,7 @@ The screenshots use anonymized fixture data.
 | Gemini CLI | 🧪 | Passive reader `~/.gemini/tmp/<project>/chats/*.jsonl` |
 | Grok Build | 🧪 | Passive reader `~/.grok/sessions/**/usage.json` |
 | pi | 🧪 | Passive reader `~/.pi/agent/sessions/**/*.jsonl` |
+| oh-my-pi | 🧪 | Passive reader `~/.omp/agent/sessions/**/*.jsonl` |
 | Cursor | 🧪 | Passive reader `~/.config/Cursor/User/globalStorage/state.vscdb` |
 | GitHub Copilot CLI | 🧪 | Passive reader `~/.copilot/session-state/*/events.jsonl` |
 | Antigravity | 🧪 | Passive reader `~/.gemini/antigravity*/conversations/*.db` |

@@ -10,6 +10,7 @@ Source files are only ever read. Changing where a harness is read from is covere
 | Gemini CLI | `~/.gemini/tmp/<project>/chats/*.jsonl` and legacy `session-*.json` (macOS also `~/.cache/.gemini/tmp`) |
 | Grok Build | `~/.grok/sessions/<cwd>/<session>/usage.json` (subagent sessions are skipped; their usage is already in the parent) |
 | pi | `~/.pi/agent/sessions/--<cwd>--/*.jsonl` (turns a fork copied from its parent are skipped) |
+| oh-my-pi | `~/.omp/agent/sessions/<project>/**/*.jsonl`, each profile's `~/.omp/profiles/<profile>/agent/sessions`, and `$XDG_DATA_HOME/omp` once oh-my-pi has moved its data there (subagent and advisor transcripts included) |
 | OpenCode | `~/.local/share/opencode/opencode.db` (opened read-only) |
 | Cursor | `~/.config/Cursor/User/globalStorage/state.vscdb` (opened read-only; macOS `~/Library/Application Support/Cursor`, Windows `%APPDATA%\Cursor`) |
 | GitHub Copilot CLI | `~/.copilot/session-state/<session-id>/events.jsonl` |
@@ -85,3 +86,11 @@ previous read and is timed at the last call. Hermes's own cost estimates are not
 Subagents are linked to the session that started them; sessions that continue after a
 compression stand on their own. Models served by LM Studio or a `custom` endpoint keep that
 provider, so they have no price.
+
+**oh-my-pi.** Built from oh-my-pi's source, not real sessions. It reads the usage on each
+model reply and on each side call oh-my-pi records in the session (titles, compaction,
+commit messages, web search and the like). Subagent and advisor transcripts are linked to
+the session that started them. A fork skips the turns it copied from its parent.
+Transcripts that oh-my-pi has compressed (`.jsonl.gz`) are not read. Under Flatpak only
+`~/.omp/agent/sessions` is readable, so profiles and an XDG data folder need a
+`flatpak override`.
