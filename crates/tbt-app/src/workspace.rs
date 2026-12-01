@@ -27,6 +27,7 @@ use crate::pages::session_detail::SessionDetailPage;
 use crate::pages::sessions::SessionsPage;
 use crate::pages::settings::SettingsPage;
 use crate::palette::{harness_color, harness_label};
+use crate::window_state;
 
 const REPO_URL: &str = "https://github.com/VegueMotion/TokenBurnTrack";
 const TOP_HARNESSES: usize = 3;
@@ -50,6 +51,7 @@ pub struct Workspace {
     calendar: Entity<CalendarState>,
     custom_open: bool,
     title_drag: bool,
+    window_save: Option<gpui::Task<()>>,
 }
 
 #[derive(Clone, Copy)]
@@ -140,6 +142,31 @@ impl Workspace {
         Self::with_shared(shared, start, window, cx)
     }
 
+    fn persist_window_state(
+        &mut self,
+        path: std::path::PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let on_close = path.clone();
+        window.on_window_should_close(cx, move |window, cx| {
+            window_state::save(&on_close, &window_state::capture(window, cx)).ok();
+            true
+        });
+        cx.observe_window_bounds(window, move |this, window, cx| {
+            let state = window_state::capture(window, cx);
+            let path = path.clone();
+            this.window_save = Some(cx.spawn(async move |_, cx| {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(500))
+                    .await;
+                cx.background_spawn(async move { window_state::save(&path, &state).ok() })
+                    .await;
+            }));
+        })
+        .detach();
+    }
+
     pub fn with_shared(
         shared: Shared,
         start: Page,
@@ -200,6 +227,7 @@ impl Workspace {
             calendar,
             custom_open: false,
             title_drag: false,
+            window_save: None,
         }
     }
 
@@ -873,10 +901,25 @@ impl Render for Workspace {
 
 pub fn open_main_window(shared: Shared, start: Page, cx: &mut App) -> anyhow::Result<()> {
     use gpui::{Bounds, WindowBounds, WindowOptions};
-    let bounds = Bounds::centered(None, initial_window_size(cx), cx);
+    let state_path = shared
+        .data
+        .db_path()
+        .and_then(|db| window_state::path_for_db(&db));
+    let restored = state_path
+        .as_deref()
+        .and_then(window_state::load)
+        .and_then(|s| window_state::resolve(&s, &window_state::displays(cx)));
+    let (window_bounds, display_id) = match restored {
+        Some((bounds, display)) => (bounds, Some(display)),
+        None => (
+            WindowBounds::Windowed(Bounds::centered(None, initial_window_size(cx), cx)),
+            None,
+        ),
+    };
     cx.open_window(
         WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(bounds)),
+            window_bounds: Some(window_bounds),
+            display_id,
             app_id: Some(tbt_core::APP_ID.into()),
             titlebar: Some(gpui::TitlebarOptions {
                 title: Some("TokenBurnTrack".into()),
@@ -888,6 +931,9 @@ pub fn open_main_window(shared: Shared, start: Page, cx: &mut App) -> anyhow::Re
         },
         |window, cx| {
             let view = cx.new(|cx| Workspace::with_shared(shared, start, window, cx));
+            if let Some(path) = state_path {
+                view.update(cx, |this, cx| this.persist_window_state(path, window, cx));
+            }
             cx.new(|cx| gpui_component::Root::new(view, window, cx))
         },
     )?;
