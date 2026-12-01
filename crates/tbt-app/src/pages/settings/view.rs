@@ -792,28 +792,14 @@ impl SettingsPage {
                 d.child(
                     v_flex()
                         .gap_1()
-                        .child(label("Collect while closed", cx))
                         .child(
-                            h_flex()
-                                .gap_2()
-                                .child(
-                                    Button::new("autostart-on")
-                                        .small()
-                                        .outline()
-                                        .label("Turn on")
-                                        .on_click(cx.listener(|this, _, window, cx| {
-                                            this.set_autostart(true, window, cx)
-                                        })),
-                                )
-                                .child(
-                                    Button::new("autostart-off")
-                                        .small()
-                                        .outline()
-                                        .label("Turn off")
-                                        .on_click(cx.listener(|this, _, window, cx| {
-                                            this.set_autostart(false, window, cx)
-                                        })),
-                                ),
+                            Checkbox::new("collect-while-closed")
+                                .checked(g.collect_while_closed)
+                                .disabled(g.autostart_pending)
+                                .label("Collect while closed")
+                                .on_click(cx.listener(|this, checked: &bool, window, cx| {
+                                    this.set_autostart(*checked, window, cx)
+                                })),
                         )
                         .child(ui::muted_text(
                             "Starts tbt-daemon now and at every login through the desktop's background permission, so syncs continue while the app is closed.",

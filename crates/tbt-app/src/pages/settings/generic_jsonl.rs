@@ -32,6 +32,7 @@ pub fn entries_text(cfg: &CollectorConfig) -> String {
                 || l.starts_with("privacy =")
                 || l.starts_with("sync_interval_minutes =")
                 || l.starts_with("check_for_updates =")
+                || l.starts_with("collect_while_closed =")
         })
         .collect();
     let mut out = kept.join("\n");

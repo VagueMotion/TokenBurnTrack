@@ -123,6 +123,7 @@ mod tests {
             raw_json_retention_days: Some(7),
             generic_jsonl: Vec::new(),
             check_for_updates: false,
+            collect_while_closed: false,
         };
         let form = GeneralForm::from_config(&cfg);
         assert_eq!(form.sync_interval, "15");

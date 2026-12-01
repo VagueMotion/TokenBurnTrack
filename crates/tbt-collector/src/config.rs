@@ -16,6 +16,7 @@ pub struct CollectorConfig {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub raw_json_retention_days: Option<u32>,
     pub check_for_updates: bool,
+    pub collect_while_closed: bool,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub generic_jsonl: Vec<toml::Value>,
 }
@@ -29,6 +30,7 @@ impl Default for CollectorConfig {
             raw_json_retention_days: None,
             generic_jsonl: Vec::new(),
             check_for_updates: true,
+            collect_while_closed: false,
         }
     }
 }
@@ -172,6 +174,7 @@ glob = "*.jsonl"
             raw_json_retention_days: Some(7),
             generic_jsonl: vec![toml::Value::Table(generic)],
             check_for_updates: false,
+            collect_while_closed: true,
         };
         cfg.save(&path).unwrap();
         assert_eq!(CollectorConfig::load(&path).unwrap(), cfg);
