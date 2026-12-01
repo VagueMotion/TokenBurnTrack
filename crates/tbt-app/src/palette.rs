@@ -41,6 +41,7 @@ pub fn harness_label(id: &HarnessId) -> String {
         "zed" => "Zed Agent".to_owned(),
         "goose" => "Goose".to_owned(),
         "deepseek_harness" => "DeepSeek Harness".to_owned(),
+        "openclaw" => "OpenClaw".to_owned(),
         other => other.to_owned(),
     }
 }

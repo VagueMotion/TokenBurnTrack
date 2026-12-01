@@ -21,6 +21,7 @@ finish-args:
   - --filesystem=~/.var/app/dev.zed.Zed/data/zed/threads:ro
   - --filesystem=xdg-data/opencode
   - --filesystem=xdg-data/goose/sessions
+  - --filesystem=~/.openclaw/agents
   - --filesystem=xdg-config/Cursor/User:ro
   - --filesystem=xdg-config/tokenburntrack:create
   - --filesystem=xdg-data/tokenburntrack:create
