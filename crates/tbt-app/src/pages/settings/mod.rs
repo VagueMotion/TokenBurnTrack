@@ -134,6 +134,7 @@ pub struct SettingsPage {
     _load: Task<()>,
     _write: Task<()>,
     _side: Task<()>,
+    _autostart: Task<()>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -255,6 +256,7 @@ impl SettingsPage {
             _load: Task::ready(()),
             _write: Task::ready(()),
             _side: Task::ready(()),
+            _autostart: Task::ready(()),
             _subscriptions: subscriptions,
         };
         page.reload(cx);
@@ -663,7 +665,7 @@ impl SettingsPage {
     fn set_autostart(&mut self, enable: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.general.autostart_pending = true;
         self.info("Waiting for the system to answer…", cx);
-        self._side = cx.spawn_in(window, async move |this, cx| {
+        self._autostart = cx.spawn_in(window, async move |this, cx| {
             let result = crate::background::request_autostart(enable).await;
             let started = match result {
                 Ok(true) if enable => Some(crate::background::spawn_daemon().await),
