@@ -1,0 +1,124 @@
+---
+source: crates/tbt-adapters/tests/oh_my_pi.rs
+expression: "Projection::of(&batch)"
+---
+sessions:
+  - ext_id: 019ab2c0-4e10-7a01-8c3d-5e6f7a8b9c01
+    parent_ext_id: ~
+    resumed_from_ext_id: ~
+    project_path: /home/user/projects/lorem
+    title: Consectetur adipiscing
+    git_branch: ~
+    harness_version: ~
+    started_at: "2026-11-25T09:00:00Z"
+    ended_at: "2026-11-25T09:03:00Z"
+    has_baseline_hint: false
+  - ext_id: 019ab2c3-0f00-7c03-8e5f-7a8b9c0d1e03
+    parent_ext_id: 019ab2c0-4e10-7a01-8c3d-5e6f7a8b9c01
+    resumed_from_ext_id: ~
+    project_path: /home/user/projects/lorem
+    title: Explore
+    git_branch: ~
+    harness_version: ~
+    started_at: "2026-11-25T09:01:10Z"
+    ended_at: "2026-11-25T09:01:30Z"
+    has_baseline_hint: false
+  - ext_id: 019ab2c4-2a00-7d04-9f60-8b9c0d1e2f04
+    parent_ext_id: 019ab2c0-4e10-7a01-8c3d-5e6f7a8b9c01
+    resumed_from_ext_id: ~
+    project_path: /home/user/projects/lorem
+    title: Advisor
+    git_branch: ~
+    harness_version: ~
+    started_at: "2026-11-25T09:01:45Z"
+    ended_at: "2026-11-25T09:01:50Z"
+    has_baseline_hint: false
+  - ext_id: 019ab7e6-a400-7b02-9d4e-6f7a8b9c0d02
+    parent_ext_id: ~
+    resumed_from_ext_id: 019ab2c0-4e10-7a01-8c3d-5e6f7a8b9c01
+    project_path: /home/user/projects/lorem
+    title: Lorem ipsum
+    git_branch: ~
+    harness_version: ~
+    started_at: "2026-11-26T10:00:00Z"
+    ended_at: "2026-11-26T10:00:40Z"
+    has_baseline_hint: false
+event_count: 7
+totals:
+  (all):
+    calls: 7
+    input: 21810
+    output: 3232
+    cache_write_5m: 2000
+    cache_write_1h: 6000
+    cache_read: 15200
+    reasoning: 608
+    total: 48242
+  anthropic/claude-haiku-4-5:
+    calls: 1
+    input: 310
+    output: 12
+    cache_write_5m: 0
+    cache_write_1h: 0
+    cache_read: 0
+    reasoning: 0
+    total: 322
+  anthropic/claude-sonnet-4-5:
+    calls: 2
+    input: 10200
+    output: 1340
+    cache_write_5m: 2000
+    cache_write_1h: 6000
+    cache_read: 0
+    reasoning: 0
+    total: 19540
+  deepseek/deepseek-chat:
+    calls: 1
+    input: 3100
+    output: 420
+    cache_write_5m: 0
+    cache_write_1h: 0
+    cache_read: 6400
+    reasoning: 0
+    total: 9920
+  github-copilot/claude-sonnet-4.5:
+    calls: 1
+    input: 1700
+    output: 340
+    cache_write_5m: 0
+    cache_write_1h: 0
+    cache_read: 1000
+    reasoning: 0
+    total: 3040
+  google/gemini-2.5-flash:
+    calls: 1
+    input: 4100
+    output: 220
+    cache_write_5m: 0
+    cache_write_1h: 0
+    cache_read: 0
+    reasoning: 96
+    total: 4320
+  openai-codex/gpt-5.1-codex:
+    calls: 1
+    input: 2400
+    output: 900
+    cache_write_5m: 0
+    cache_write_1h: 0
+    cache_read: 7800
+    reasoning: 512
+    total: 11100
+events:
+  - "2026-11-25T09:00:20Z b1000003:1795597220000 claude-sonnet-4-5 in=1200 out=640 cw5m=2000 cw1h=6000 cr=0 rs=0 cost=0.0516"
+  - "2026-11-25T09:00:30Z b1000004:1795597230000 claude-haiku-4-5 in=310 out=12 cw5m=0 cw1h=0 cr=0 rs=0 cost=0.00037"
+  - "2026-11-25T09:01:40Z b1000007:1795597300000 gpt-5.1-codex in=2400 out=900 cw5m=0 cw1h=0 cr=7800 rs=512 cost=0.0129"
+  - "2026-11-25T09:03:00Z b100000b:1795597380000 claude-sonnet-4-5 in=9000 out=700 cw5m=0 cw1h=0 cr=0 rs=0 cost=0.0375"
+  - "2026-11-25T09:01:30Z c1000002:1795597290000 claude-sonnet-4.5 in=1700 out=340 cw5m=0 cw1h=0 cr=1000 rs=0"
+  - "2026-11-25T09:01:50Z d1000001:1795597310000 gemini-2.5-flash in=4100 out=220 cw5m=0 cw1h=0 cr=0 rs=96 cost=0.00178"
+  - "2026-11-26T10:00:40Z e1000003:1795687240000 deepseek-chat in=3100 out=420 cw5m=0 cw1h=0 cr=6400 rs=0 cost=0.00293"
+message_count: 0
+messages_by_kind: {}
+messages_linked_to_events: 0
+messages_with_preview: 0
+tools: {}
+warnings: []

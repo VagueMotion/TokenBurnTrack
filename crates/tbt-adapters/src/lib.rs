@@ -118,6 +118,12 @@ pub mod pi;
 #[cfg(feature = "pi")]
 pub use pi::PiAdapter;
 
+#[cfg(feature = "oh_my_pi")]
+pub mod oh_my_pi;
+
+#[cfg(feature = "oh_my_pi")]
+pub use oh_my_pi::OhMyPiAdapter;
+
 #[cfg(feature = "generic_jsonl")]
 pub mod generic_jsonl;
 

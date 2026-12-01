@@ -64,6 +64,7 @@ environment variable the harness itself uses:
 | DeepSeek Harness | `DSH_HOME` |
 | OpenClaw | `OPENCLAW_STATE_DIR` |
 | Hermes Agent | `HERMES_HOME` |
+| oh-my-pi | `XDG_DATA_HOME` (Linux and macOS, used only once oh-my-pi has moved its data there) |
 | Generic JSONL | `roots` in its `[[generic_jsonl]]` table |
 
 The scheduled `tbt-daemon` does not see variables exported by your shell; see
