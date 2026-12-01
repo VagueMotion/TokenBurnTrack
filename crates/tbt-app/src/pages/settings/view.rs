@@ -776,6 +776,17 @@ impl SettingsPage {
                         cx.notify();
                     })),
             )
+            .when(crate::tray::available(), |d| {
+                d.child(
+                    Checkbox::new("minimize-to-tray")
+                        .checked(g.minimize_to_tray)
+                        .label("Keep running in the tray when the window is closed")
+                        .on_click(cx.listener(|this, checked: &bool, _, cx| {
+                            this.general.minimize_to_tray = *checked;
+                            cx.notify();
+                        })),
+                )
+            })
             .child(
                 v_flex()
                     .gap_1()

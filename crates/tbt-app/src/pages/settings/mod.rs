@@ -106,6 +106,7 @@ struct GeneralInputs {
     check_updates: bool,
     collect_while_closed: bool,
     autostart_pending: bool,
+    minimize_to_tray: bool,
     errors: Vec<String>,
 }
 
@@ -135,6 +136,7 @@ pub struct SettingsPage {
     _write: Task<()>,
     _side: Task<()>,
     _autostart: Task<()>,
+    _tray: Task<()>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -197,6 +199,7 @@ impl SettingsPage {
             check_updates: form.check_for_updates,
             collect_while_closed: config.loaded.as_ref().is_ok_and(|c| c.collect_while_closed),
             autostart_pending: false,
+            minimize_to_tray: form.minimize_to_tray,
             errors: Vec::new(),
         };
         set(&general.interval, &form.sync_interval, window, cx);
@@ -257,6 +260,7 @@ impl SettingsPage {
             _write: Task::ready(()),
             _side: Task::ready(()),
             _autostart: Task::ready(()),
+            _tray: Task::ready(()),
             _subscriptions: subscriptions,
         };
         page.reload(cx);
@@ -554,6 +558,7 @@ impl SettingsPage {
             retention_enabled: g.retention_on,
             retention_days: value(&g.retention, cx),
             check_for_updates: g.check_updates,
+            minimize_to_tray: g.minimize_to_tray,
         };
         let mut cfg = match CollectorConfig::load(&path) {
             Ok(cfg) => cfg,
@@ -576,7 +581,19 @@ impl SettingsPage {
                 } else {
                     ""
                 };
+                let tray = crate::tray::set_enabled(cfg.minimize_to_tray, cx);
                 self.config.loaded = Ok(cfg);
+                self._tray = cx.spawn(async move |this, cx| {
+                    if let Err(e) = tray.await {
+                        this.update(cx, |this, cx| {
+                            this.error(
+                                format!("Saved, but the tray icon could not be shown: {e:#}"),
+                                cx,
+                            )
+                        })
+                        .ok();
+                    }
+                });
                 self.info(
                     format!(
                         "Saved to {}. Changes take effect on the next sync.{restart}",
