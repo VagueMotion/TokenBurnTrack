@@ -10,6 +10,7 @@ sync_interval_minutes = 60       # app scheduler and long-running daemon
 # raw_json_retention_days = 30   # drop the stored raw usage JSON of events older than N days
 check_for_updates = true         # app asks GitHub for the latest release at startup
 collect_while_closed = false     # Flatpak: last answer of the background portal, set by the app
+minimize_to_tray = false         # Linux: closing the window keeps the app running in the tray
 
 [[generic_jsonl]]
 id = "llm_proxy"

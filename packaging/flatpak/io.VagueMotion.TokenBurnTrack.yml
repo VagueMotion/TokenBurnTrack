@@ -8,6 +8,7 @@ finish-args:
   - --device=dri
   - --share=ipc
   - --share=network
+  - --talk-name=org.kde.StatusNotifierWatcher
   - --filesystem=~/.claude:ro
   - --filesystem=~/.codex:ro
   - --filesystem=~/.copilot/session-state:ro

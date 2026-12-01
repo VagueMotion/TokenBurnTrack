@@ -98,6 +98,35 @@ impl WindowControl {
     }
 }
 
+#[derive(Clone)]
+pub struct Shared {
+    app_state: Entity<AppState>,
+    sync: Entity<CollectorBridge>,
+    data: Arc<dyn DataSource>,
+}
+
+impl gpui::Global for Shared {}
+
+impl Shared {
+    pub fn new(data: Arc<dyn DataSource>, sync: SyncSource, cx: &mut App) -> Shared {
+        let app_state = cx.new(|_| AppState::default());
+        crate::pages::session_detail::debug_open_from_env(&app_state, cx);
+        let sync = {
+            let (app_state, data) = (app_state.clone(), data.clone());
+            cx.new(|cx| CollectorBridge::new(sync, app_state, data, cx))
+        };
+        Shared {
+            app_state,
+            sync,
+            data,
+        }
+    }
+
+    pub fn app_state(&self) -> &Entity<AppState> {
+        &self.app_state
+    }
+}
+
 impl Workspace {
     pub fn new(
         data: Arc<dyn DataSource>,
@@ -106,8 +135,21 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let app_state = cx.new(|_| AppState::default());
-        crate::pages::session_detail::debug_open_from_env(&app_state, cx);
+        let shared = Shared::new(data, sync, cx);
+        Self::with_shared(shared, start, window, cx)
+    }
+
+    pub fn with_shared(
+        shared: Shared,
+        start: Page,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let Shared {
+            app_state,
+            sync,
+            data,
+        } = shared;
         cx.observe(&app_state, |_, _, cx| cx.notify()).detach();
         cx.subscribe_in(
             &app_state,
@@ -122,10 +164,6 @@ impl Workspace {
             },
         )
         .detach();
-        let sync = {
-            let (app_state, data) = (app_state.clone(), data.clone());
-            cx.new(|cx| CollectorBridge::new(sync, app_state, data, cx))
-        };
         let tz = app_state.read(cx).tz();
         let calendar = cx.new(|cx| {
             let mut c =
@@ -813,12 +851,7 @@ impl Render for Workspace {
     }
 }
 
-pub fn open_main_window(
-    data: Arc<dyn DataSource>,
-    sync: SyncSource,
-    start: Page,
-    cx: &mut App,
-) -> anyhow::Result<()> {
+pub fn open_main_window(shared: Shared, start: Page, cx: &mut App) -> anyhow::Result<()> {
     use gpui::{Bounds, WindowBounds, WindowOptions};
     let bounds = Bounds::centered(None, initial_window_size(cx), cx);
     cx.open_window(
@@ -834,10 +867,7 @@ pub fn open_main_window(
             ..Default::default()
         },
         |window, cx| {
-            let view = cx.new(|cx| Workspace::new(data, sync, start, window, cx));
-            if crate::update::enabled() {
-                crate::update::spawn_check(view.read(cx).app_state().clone(), cx);
-            }
+            let view = cx.new(|cx| Workspace::with_shared(shared, start, window, cx));
             cx.new(|cx| gpui_component::Root::new(view, window, cx))
         },
     )?;

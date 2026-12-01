@@ -17,6 +17,7 @@ pub struct CollectorConfig {
     pub raw_json_retention_days: Option<u32>,
     pub check_for_updates: bool,
     pub collect_while_closed: bool,
+    pub minimize_to_tray: bool,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub generic_jsonl: Vec<toml::Value>,
 }
@@ -31,6 +32,7 @@ impl Default for CollectorConfig {
             generic_jsonl: Vec::new(),
             check_for_updates: true,
             collect_while_closed: false,
+            minimize_to_tray: false,
         }
     }
 }
@@ -175,6 +177,7 @@ glob = "*.jsonl"
             generic_jsonl: vec![toml::Value::Table(generic)],
             check_for_updates: false,
             collect_while_closed: true,
+            minimize_to_tray: true,
         };
         cfg.save(&path).unwrap();
         assert_eq!(CollectorConfig::load(&path).unwrap(), cfg);
