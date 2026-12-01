@@ -1,16 +1,17 @@
-use gpui::{App, Global, Task};
+use gpui::{App, Task};
 
 use crate::pages::Page;
 use crate::workspace::{self, Shared};
 
+#[cfg(target_os = "linux")]
 #[derive(Default)]
 struct TrayState {
-    #[cfg(target_os = "linux")]
     handle: Option<ksni::Handle<linux::AppTray>>,
     _listener: Option<Task<()>>,
 }
 
-impl Global for TrayState {}
+#[cfg(target_os = "linux")]
+impl gpui::Global for TrayState {}
 
 pub fn available() -> bool {
     cfg!(target_os = "linux")
