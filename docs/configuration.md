@@ -9,6 +9,8 @@ sync_interval_minutes = 60       # app scheduler and long-running daemon
 # data_dir = "/path/to/data"     # default: $XDG_DATA_HOME/tokenburntrack
 # raw_json_retention_days = 30   # drop the stored raw usage JSON of events older than N days
 check_for_updates = true         # app asks GitHub for the latest release at startup
+collect_while_closed = false     # Flatpak: last answer of the background portal, set by the app
+minimize_to_tray = false         # Linux: closing the window keeps the app running in the tray
 
 [[generic_jsonl]]
 id = "llm_proxy"
@@ -60,6 +62,9 @@ environment variable the harness itself uses:
 | Zed Agent | `XDG_DATA_HOME` (Linux) |
 | Goose | `GOOSE_PATH_ROOT`, `XDG_DATA_HOME` (not Windows) |
 | DeepSeek Harness | `DSH_HOME` |
+| OpenClaw | `OPENCLAW_STATE_DIR` |
+| Hermes Agent | `HERMES_HOME` |
+| oh-my-pi | `XDG_DATA_HOME` (Linux and macOS, used only once oh-my-pi has moved its data there) |
 | Generic JSONL | `roots` in its `[[generic_jsonl]]` table |
 
 The scheduled `tbt-daemon` does not see variables exported by your shell; see

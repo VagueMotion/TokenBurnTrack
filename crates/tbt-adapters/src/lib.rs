@@ -5,7 +5,9 @@ pub mod discover;
     feature = "cursor",
     feature = "antigravity",
     feature = "zed",
-    feature = "goose"
+    feature = "goose",
+    feature = "openclaw",
+    feature = "hermes_agent"
 ))]
 mod sqlite;
 
@@ -42,7 +44,9 @@ pub use cursor::CursorAdapter;
     feature = "grok_build",
     feature = "antigravity",
     feature = "zed",
-    feature = "goose"
+    feature = "goose",
+    feature = "hermes_agent",
+    feature = "trae_cli"
 ))]
 mod models;
 
@@ -85,6 +89,18 @@ pub mod deepseek_harness;
 #[cfg(feature = "deepseek_harness")]
 pub use deepseek_harness::DeepSeekHarnessAdapter;
 
+#[cfg(feature = "openclaw")]
+pub mod openclaw;
+
+#[cfg(feature = "openclaw")]
+pub use openclaw::OpenClawAdapter;
+
+#[cfg(feature = "hermes_agent")]
+pub mod hermes_agent;
+
+#[cfg(feature = "hermes_agent")]
+pub use hermes_agent::HermesAgentAdapter;
+
 #[cfg(feature = "gemini_cli")]
 pub mod gemini_cli;
 
@@ -102,6 +118,18 @@ pub mod pi;
 
 #[cfg(feature = "pi")]
 pub use pi::PiAdapter;
+
+#[cfg(feature = "oh_my_pi")]
+pub mod oh_my_pi;
+
+#[cfg(feature = "oh_my_pi")]
+pub use oh_my_pi::OhMyPiAdapter;
+
+#[cfg(feature = "trae_cli")]
+pub mod trae_cli;
+
+#[cfg(feature = "trae_cli")]
+pub use trae_cli::TraeCliAdapter;
 
 #[cfg(feature = "generic_jsonl")]
 pub mod generic_jsonl;

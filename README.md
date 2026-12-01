@@ -42,9 +42,9 @@ Download from the [latest release](https://github.com/VegueMotion/TokenBurnTrack
 
 | Platform | App | Download |
 |---|---|---|
-| Windows | `TokenBurnTrack-<version>-windows-x64.exe` | [![Download for Windows](https://img.shields.io/badge/Download-0078D4?style=for-the-badge&logo=data:image/svg%2bxml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCIgcm9sZT0iaW1nIj48ZyBmaWxsPSIjZmZmIj48cmVjdCB4PSIwIiB5PSIwIiB3aWR0aD0iMTEuNCIgaGVpZ2h0PSIxMS40Ii8+PHJlY3QgeD0iMTIuNiIgeT0iMCIgd2lkdGg9IjExLjQiIGhlaWdodD0iMTEuNCIvPjxyZWN0IHg9IjAiIHk9IjEyLjYiIHdpZHRoPSIxMS40IiBoZWlnaHQ9IjExLjQiLz48cmVjdCB4PSIxMi42IiB5PSIxMi42IiB3aWR0aD0iMTEuNCIgaGVpZ2h0PSIxMS40Ii8+PC9nPjwvc3ZnPgo=)](https://github.com/VegueMotion/TokenBurnTrack/releases/download/v1.0.0/TokenBurnTrack-1.0.0-windows-x64.exe) |
-| macOS | `TokenBurnTrack-<version>-macos-universal.dmg` | [![Download for macOS](https://img.shields.io/badge/Download-000000?style=for-the-badge&logo=apple&logoColor=white)](https://github.com/VegueMotion/TokenBurnTrack/releases/download/v1.0.0/TokenBurnTrack-1.0.0-macos-universal.dmg) |
-| Linux | `TokenBurnTrack-<version>-x86_64.flatpak` (preferred) or `.AppImage` | [![Download Flatpak for Linux](https://img.shields.io/badge/Download%20Flatpak-FCC624?style=for-the-badge&logo=linux&logoColor=black)](https://github.com/VegueMotion/TokenBurnTrack/releases/download/v1.0.0/TokenBurnTrack-1.0.0-x86_64.flatpak) [![Download AppImage for Linux](https://img.shields.io/badge/Download%20AppImage-FCC624?style=for-the-badge&logo=linux&logoColor=black)](https://github.com/VegueMotion/TokenBurnTrack/releases/download/v1.0.0/TokenBurnTrack-1.0.0-x86_64.AppImage) |
+| Windows | `TokenBurnTrack-<version>-windows-x64.exe` | [![Download for Windows](https://img.shields.io/badge/Download-0078D4?style=for-the-badge&logo=data:image/svg%2bxml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCIgcm9sZT0iaW1nIj48ZyBmaWxsPSIjZmZmIj48cmVjdCB4PSIwIiB5PSIwIiB3aWR0aD0iMTEuNCIgaGVpZ2h0PSIxMS40Ii8+PHJlY3QgeD0iMTIuNiIgeT0iMCIgd2lkdGg9IjExLjQiIGhlaWdodD0iMTEuNCIvPjxyZWN0IHg9IjAiIHk9IjEyLjYiIHdpZHRoPSIxMS40IiBoZWlnaHQ9IjExLjQiLz48cmVjdCB4PSIxMi42IiB5PSIxMi42IiB3aWR0aD0iMTEuNCIgaGVpZ2h0PSIxMS40Ii8+PC9nPjwvc3ZnPgo=)](https://github.com/VegueMotion/TokenBurnTrack/releases/download/v1.0.1/TokenBurnTrack-1.0.1-windows-x64.exe) |
+| macOS | `TokenBurnTrack-<version>-macos-universal.dmg` | [![Download for macOS](https://img.shields.io/badge/Download-000000?style=for-the-badge&logo=apple&logoColor=white)](https://github.com/VegueMotion/TokenBurnTrack/releases/download/v1.0.1/TokenBurnTrack-1.0.1-macos-universal.dmg) |
+| Linux | `TokenBurnTrack-<version>-x86_64.flatpak` (preferred) or `.AppImage` | [![Download Flatpak for Linux](https://img.shields.io/badge/Download%20Flatpak-FCC624?style=for-the-badge&logo=linux&logoColor=black)](https://github.com/VegueMotion/TokenBurnTrack/releases/download/v1.0.1/TokenBurnTrack-1.0.1-x86_64.flatpak) [![Download AppImage for Linux](https://img.shields.io/badge/Download%20AppImage-FCC624?style=for-the-badge&logo=linux&logoColor=black)](https://github.com/VegueMotion/TokenBurnTrack/releases/download/v1.0.1/TokenBurnTrack-1.0.1-x86_64.AppImage) |
 
 The app syncs on startup, every hour and on *Sync now*, but only while it is open. The
 daemon (`tbt-daemon`) is a small collector without a window that runs once an hour in
@@ -153,12 +153,16 @@ The screenshots use anonymized fixture data.
 | Gemini CLI | 🧪 | Passive reader `~/.gemini/tmp/<project>/chats/*.jsonl` |
 | Grok Build | 🧪 | Passive reader `~/.grok/sessions/**/usage.json` |
 | pi | 🧪 | Passive reader `~/.pi/agent/sessions/**/*.jsonl` |
+| oh-my-pi | 🧪 | Passive reader `~/.omp/agent/sessions/**/*.jsonl` |
 | Cursor | 🧪 | Passive reader `~/.config/Cursor/User/globalStorage/state.vscdb` |
 | GitHub Copilot CLI | 🧪 | Passive reader `~/.copilot/session-state/*/events.jsonl` |
 | Antigravity | 🧪 | Passive reader `~/.gemini/antigravity*/conversations/*.db` |
 | Zed Agent | 🧪 | Passive reader `~/.local/share/zed/threads/threads.db` |
 | Goose | 🧪 | Passive reader `~/.local/share/goose/sessions/sessions.db` |
 | DeepSeek Harness | 🧪 | Passive reader `~/.dsh/sessions/**/session.v*.jsonl.zstd` |
+| OpenClaw | 🧪 | Passive reader `~/.openclaw/agents/*/agent/openclaw-agent.sqlite` |
+| TRAE CLI | 🧪 | Passive reader `~/.trae/cli/sessions/**/*.jsonl` (TRAE CLI 2.x; not the TRAE IDE) |
+| Hermes Agent | 🧪 | Passive reader `~/.hermes/state.db` and `~/.hermes/profiles/*/state.db` |
 | Generic JSONL | ⚙️ | Passive reader for any JSONL log described in `config.toml` |
 
 ✅ tested on real logs · 🧪 built from upstream source or schema, no real logs yet ·

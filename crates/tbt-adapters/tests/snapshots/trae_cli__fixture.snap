@@ -1,0 +1,97 @@
+---
+source: crates/tbt-adapters/tests/trae_cli.rs
+expression: "Projection::of(&batch)"
+---
+sessions:
+  - ext_id: 019fe1a0-3c00-7a10-8b20-0c3d4e5f6a01
+    parent_ext_id: ~
+    resumed_from_ext_id: ~
+    project_path: /home/user/code/lorem
+    title: ~
+    git_branch: main
+    harness_version: 0.200.19
+    started_at: "2026-11-27T09:00:00Z"
+    ended_at: "2026-11-27T09:01:15Z"
+    has_baseline_hint: false
+  - ext_id: 019fe1a2-1e00-7b20-9c30-1d4e5f6a7b02
+    parent_ext_id: ~
+    resumed_from_ext_id: ~
+    project_path: /home/user/code/lorem
+    title: ~
+    git_branch: main
+    harness_version: 0.200.19
+    started_at: "2026-11-27T09:00:10Z"
+    ended_at: "2026-11-27T09:00:16Z"
+    has_baseline_hint: false
+  - ext_id: 019fe6c8-5a00-7c30-8d40-2e5f6a7b8c03
+    parent_ext_id: ~
+    resumed_from_ext_id: ~
+    project_path: /home/user/code/lorem
+    title: ~
+    git_branch: main
+    harness_version: 0.200.19
+    started_at: "2026-11-29T15:30:00Z"
+    ended_at: "2026-11-29T15:31:09Z"
+    has_baseline_hint: false
+event_count: 6
+totals:
+  (all):
+    calls: 6
+    input: 6800
+    output: 2190
+    cache_write_5m: 0
+    cache_write_1h: 0
+    cache_read: 21800
+    reasoning: 360
+    total: 30790
+  anthropic/claude-sonnet-4-5:
+    calls: 2
+    input: 2200
+    output: 730
+    cache_write_5m: 0
+    cache_write_1h: 0
+    cache_read: 9100
+    reasoning: 0
+    total: 12030
+  openai/gpt-5-codex:
+    calls: 2
+    input: 2300
+    output: 1030
+    cache_write_5m: 0
+    cache_write_1h: 0
+    cache_read: 9000
+    reasoning: 320
+    total: 12330
+  trae/doubao-seed-code:
+    calls: 1
+    input: 1400
+    output: 240
+    cache_write_5m: 0
+    cache_write_1h: 0
+    cache_read: 1200
+    reasoning: 40
+    total: 2840
+  trae/kimi-k2:
+    calls: 1
+    input: 900
+    output: 190
+    cache_write_5m: 0
+    cache_write_1h: 0
+    cache_read: 2500
+    reasoning: 0
+    total: 3590
+events:
+  - "2026-11-27T09:00:09Z 019fe1a0-3c00-7a10-8b20-0c3d4e5f6a01:5510 claude-sonnet-4-5 in=1200 out=310 cw5m=0 cw1h=0 cr=4000 rs=0"
+  - "2026-11-27T09:00:20Z 019fe1a0-3c00-7a10-8b20-0c3d4e5f6a01:12030 claude-sonnet-4-5 in=1000 out=420 cw5m=0 cw1h=0 cr=5100 rs=0"
+  - "2026-11-27T09:01:15Z 019fe1a0-3c00-7a10-8b20-0c3d4e5f6a01:20310 gpt-5-codex in=1400 out=880 cw5m=0 cw1h=0 cr=6000 rs=256"
+  - "2026-11-27T09:00:16Z 019fe1a2-1e00-7b20-9c30-1d4e5f6a7b02:4050 gpt-5-codex in=900 out=150 cw5m=0 cw1h=0 cr=3000 rs=64"
+  - "2026-11-29T15:30:07Z resp_trae_0001 doubao-seed-code in=1400 out=240 cw5m=0 cw1h=0 cr=1200 rs=40"
+  - "2026-11-29T15:31:09Z resp_trae_0002 kimi-k2 in=900 out=190 cw5m=0 cw1h=0 cr=2500 rs=0"
+message_count: 4
+messages_by_kind:
+  assistant/text: 1
+  user/text: 3
+messages_linked_to_events: 1
+messages_with_preview: 4
+tools: {}
+warnings: []

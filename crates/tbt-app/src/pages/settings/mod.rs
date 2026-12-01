@@ -104,6 +104,9 @@ struct GeneralInputs {
     privacy: PrivacyLevel,
     retention_on: bool,
     check_updates: bool,
+    collect_while_closed: bool,
+    autostart_pending: bool,
+    minimize_to_tray: bool,
     errors: Vec<String>,
 }
 
@@ -132,6 +135,8 @@ pub struct SettingsPage {
     _load: Task<()>,
     _write: Task<()>,
     _side: Task<()>,
+    _autostart: Task<()>,
+    _tray: Task<()>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -192,6 +197,9 @@ impl SettingsPage {
             privacy: form.privacy,
             retention_on: form.retention_enabled,
             check_updates: form.check_for_updates,
+            collect_while_closed: config.loaded.as_ref().is_ok_and(|c| c.collect_while_closed),
+            autostart_pending: false,
+            minimize_to_tray: form.minimize_to_tray,
             errors: Vec::new(),
         };
         set(&general.interval, &form.sync_interval, window, cx);
@@ -251,6 +259,8 @@ impl SettingsPage {
             _load: Task::ready(()),
             _write: Task::ready(()),
             _side: Task::ready(()),
+            _autostart: Task::ready(()),
+            _tray: Task::ready(()),
             _subscriptions: subscriptions,
         };
         page.reload(cx);
@@ -548,6 +558,7 @@ impl SettingsPage {
             retention_enabled: g.retention_on,
             retention_days: value(&g.retention, cx),
             check_for_updates: g.check_updates,
+            minimize_to_tray: g.minimize_to_tray,
         };
         let mut cfg = match CollectorConfig::load(&path) {
             Ok(cfg) => cfg,
@@ -570,7 +581,19 @@ impl SettingsPage {
                 } else {
                     ""
                 };
+                let tray = crate::tray::set_enabled(cfg.minimize_to_tray, cx);
                 self.config.loaded = Ok(cfg);
+                self._tray = cx.spawn(async move |this, cx| {
+                    if let Err(e) = tray.await {
+                        this.update(cx, |this, cx| {
+                            this.error(
+                                format!("Saved, but the tray icon could not be shown: {e:#}"),
+                                cx,
+                            )
+                        })
+                        .ok();
+                    }
+                });
                 self.info(
                     format!(
                         "Saved to {}. Changes take effect on the next sync.{restart}",
@@ -657,13 +680,15 @@ impl SettingsPage {
     }
 
     fn set_autostart(&mut self, enable: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.general.autostart_pending = true;
         self.info("Waiting for the system to answer…", cx);
-        self._side = cx.spawn_in(window, async move |this, cx| {
+        self._autostart = cx.spawn_in(window, async move |this, cx| {
             let result = crate::background::request_autostart(enable).await;
             let started = match result {
                 Ok(true) if enable => Some(crate::background::spawn_daemon().await),
                 _ => None,
             };
+            let answer = result.as_ref().ok().copied();
             this.update(cx, |this, cx| match result {
                 Ok(true) if enable => match started {
                     Some(Ok(Started::Running | Started::AlreadyRunning)) => this.info(
@@ -698,7 +723,30 @@ impl SettingsPage {
                 ),
             })
             .ok();
+            this.update(cx, |this, cx| {
+                this.general.autostart_pending = false;
+                if let Some(on) = answer {
+                    this.remember_autostart(on, cx);
+                }
+                cx.notify();
+            })
+            .ok();
         });
+    }
+
+    fn remember_autostart(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.general.collect_while_closed = on;
+        let Some(path) = self.config.path.clone() else {
+            return;
+        };
+        let saved = CollectorConfig::load(&path).and_then(|mut cfg| {
+            cfg.collect_while_closed = on;
+            cfg.save(&path).map(|()| cfg)
+        });
+        match saved {
+            Ok(cfg) => self.config.loaded = Ok(cfg),
+            Err(e) => self.error(format!("Could not save the setting: {e}"), cx),
+        }
     }
 
     fn export(&mut self, format: Format, cx: &mut Context<Self>) {

@@ -28,6 +28,8 @@ gpui-kit-assets.workspace = true
 ashpd = { workspace = true, features = ["background", "flatpak"] }
 async-io.workspace = true
 futures-lite.workspace = true
+futures-channel.workspace = true
+ksni.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_UI_WindowsAndMessaging"] }

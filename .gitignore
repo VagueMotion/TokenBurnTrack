@@ -39,6 +39,7 @@ desktop.ini
 
 # Fixtures are committed on purpose
 !tests/fixtures/**/*.db
+!tests/fixtures/**/*.sqlite
 !crates/*/tests/fixtures/**/*.db
 .claude/worktrees/
 

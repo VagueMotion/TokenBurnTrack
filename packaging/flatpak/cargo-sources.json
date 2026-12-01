@@ -4331,6 +4331,19 @@
   {
     "type": "archive",
     "archive-type": "tar-gzip",
+    "url": "https://static.crates.io/crates/ksni/ksni-0.3.8.crate",
+    "sha256": "d49a7ac89853917f01d75f6bac3e7c8e282ae621dd63fbbfc50fe331304fa580",
+    "dest": "cargo/vendor/ksni-0.3.8"
+  },
+  {
+    "type": "inline",
+    "contents": "{\"package\": \"d49a7ac89853917f01d75f6bac3e7c8e282ae621dd63fbbfc50fe331304fa580\", \"files\": {}}",
+    "dest": "cargo/vendor/ksni-0.3.8",
+    "dest-filename": ".cargo-checksum.json"
+  },
+  {
+    "type": "archive",
+    "archive-type": "tar-gzip",
     "url": "https://static.crates.io/crates/kurbo/kurbo-0.11.3.crate",
     "sha256": "c62026ae44756f8a599ba21140f350303d4f08dcdcc71b5ad9c9bb8128c13c62",
     "dest": "cargo/vendor/kurbo-0.11.3"
@@ -5873,6 +5886,19 @@
     "type": "inline",
     "contents": "{\"package\": \"35fb2e5f958ec131621fdd531e9fc186ed768cbe395337403ae56c17a74c68ec\", \"files\": {}}",
     "dest": "cargo/vendor/pastey-0.1.1",
+    "dest-filename": ".cargo-checksum.json"
+  },
+  {
+    "type": "archive",
+    "archive-type": "tar-gzip",
+    "url": "https://static.crates.io/crates/pastey/pastey-0.2.3.crate",
+    "sha256": "2ee67f1008b1ba2321834326597b8e186293b049a023cdef258527550b9935b4",
+    "dest": "cargo/vendor/pastey-0.2.3"
+  },
+  {
+    "type": "inline",
+    "contents": "{\"package\": \"2ee67f1008b1ba2321834326597b8e186293b049a023cdef258527550b9935b4\", \"files\": {}}",
+    "dest": "cargo/vendor/pastey-0.2.3",
     "dest-filename": ".cargo-checksum.json"
   },
   {
@@ -8447,6 +8473,19 @@
     "type": "inline",
     "contents": "{\"package\": \"c1bbb9f3c5c463a01705937a24fdabc5047929ac764b2d5b9cf681c1f5041ed5\", \"files\": {}}",
     "dest": "cargo/vendor/target-features-0.1.6",
+    "dest-filename": ".cargo-checksum.json"
+  },
+  {
+    "type": "archive",
+    "archive-type": "tar-gzip",
+    "url": "https://static.crates.io/crates/task-local/task-local-0.1.1.crate",
+    "sha256": "2972044a9e5e448a506a7ff6f0d03b566d8ef4cd6918a58fc59835a0f8666626",
+    "dest": "cargo/vendor/task-local-0.1.1"
+  },
+  {
+    "type": "inline",
+    "contents": "{\"package\": \"2972044a9e5e448a506a7ff6f0d03b566d8ef4cd6918a58fc59835a0f8666626\", \"files\": {}}",
+    "dest": "cargo/vendor/task-local-0.1.1",
     "dest-filename": ".cargo-checksum.json"
   },
   {

@@ -10,6 +10,7 @@ Source files are only ever read. Changing where a harness is read from is covere
 | Gemini CLI | `~/.gemini/tmp/<project>/chats/*.jsonl` and legacy `session-*.json` (macOS also `~/.cache/.gemini/tmp`) |
 | Grok Build | `~/.grok/sessions/<cwd>/<session>/usage.json` (subagent sessions are skipped; their usage is already in the parent) |
 | pi | `~/.pi/agent/sessions/--<cwd>--/*.jsonl` (turns a fork copied from its parent are skipped) |
+| oh-my-pi | `~/.omp/agent/sessions/<project>/**/*.jsonl`, each profile's `~/.omp/profiles/<profile>/agent/sessions`, and `$XDG_DATA_HOME/omp` once oh-my-pi has moved its data there (subagent and advisor transcripts included) |
 | OpenCode | `~/.local/share/opencode/opencode.db` (opened read-only) |
 | Cursor | `~/.config/Cursor/User/globalStorage/state.vscdb` (opened read-only; macOS `~/Library/Application Support/Cursor`, Windows `%APPDATA%\Cursor`) |
 | GitHub Copilot CLI | `~/.copilot/session-state/<session-id>/events.jsonl` |
@@ -18,6 +19,9 @@ Source files are only ever read. Changing where a harness is read from is covere
 | Zed Agent | `~/.local/share/zed/threads/threads.db` (Zed's own agent; opened read-only; Zed Flatpak `~/.var/app/dev.zed.Zed/data/zed/threads`, macOS `~/Library/Application Support/Zed/threads`, Windows `%LOCALAPPDATA%\Zed\threads`) |
 | Goose | `~/.local/share/goose/sessions/sessions.db` (opened read-only; Windows `%APPDATA%\Block\goose\data\sessions`) |
 | DeepSeek Harness | `~/.dsh/sessions/<project>/<session>/session.v4.jsonl.zstd` (the newest log generation per session; plain `.jsonl` logs too) |
+| OpenClaw | `~/.openclaw/agents/<agent>/agent/openclaw-agent.sqlite` (opened read-only) |
+| TRAE CLI | `~/.trae/cli/sessions/YYYY/MM/DD/*.jsonl` and `~/.trae/cli/archived_sessions` (TRAE CLI 2.x) |
+| Hermes Agent | `~/.hermes/state.db` and each profile's `~/.hermes/profiles/<profile>/state.db` (opened read-only; Windows `%LOCALAPPDATA%\hermes`) |
 | Generic JSONL | any JSONL log you describe in `config.toml` (see [configuration.md](configuration.md)) |
 
 ## Notes per harness
@@ -67,3 +71,34 @@ summaries; session titles written by a model are not counted, since their usage 
 saved. A fork skips the rows it copied from its parent, and subagents are their own
 sessions linked to their parent. The `deepseek-official`, `deepseek-account` and
 `deepseek-messages` providers are priced as `deepseek`; other providers keep their name.
+
+**OpenClaw.** Built from OpenClaw's source, not real sessions. It reads the usage OpenClaw
+records on each model reply in its per-agent database, the same usage OpenClaw's own usage
+report counts. Transcripts that OpenClaw has moved to cold storage (by default after 30 days
+without activity) are not read, so a session that went cold before the first sync is
+missing. Rows a fork copied from its parent are skipped. Replies run through a CLI backend
+such as Claude CLI are in OpenClaw's transcript too, so they may also be counted by that
+CLI's own harness. A PostgreSQL-backed OpenClaw is not read.
+
+**Hermes Agent.** Built from Hermes Agent's source, not real sessions. Hermes keeps only a
+running token total per session, model, provider and task (the main loop and auxiliary
+calls such as title generation or vision), so each usage row covers the calls since the
+previous read and is timed at the last call. Hermes's own cost estimates are not used.
+Subagents are linked to the session that started them; sessions that continue after a
+compression stand on their own. Models served by LM Studio or a `custom` endpoint keep that
+provider, so they have no price.
+
+**oh-my-pi.** Built from oh-my-pi's source, not real sessions. It reads the usage on each
+model reply and on each side call oh-my-pi records in the session (titles, compaction,
+commit messages, web search and the like). Subagent and advisor transcripts are linked to
+the session that started them. A fork skips the turns it copied from its parent.
+Transcripts that oh-my-pi has compressed (`.jsonl.gz`) are not read. Under Flatpak only
+`~/.omp/agent/sessions` is readable, so profiles and an XDG data folder need a
+`flatpak override`.
+
+**TRAE CLI.** Built from other open-source readers' notes on TRAE CLI 2.x, not real logs.
+TRAE CLI 2.x writes Codex-style rollouts, so they are read like Codex sessions. Calls
+made through TRAE's own service are priced by the model's vendor (`gpt-*` as OpenAI,
+`claude-*` as Anthropic and so on); other models keep the `trae` provider and have no
+price. TRAE CLI 1.x and the TRAE IDE are not read: the IDE keeps its chats in an encrypted
+database without token counts.

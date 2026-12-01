@@ -33,6 +33,7 @@ pub struct GeneralForm {
     pub retention_enabled: bool,
     pub retention_days: String,
     pub check_for_updates: bool,
+    pub minimize_to_tray: bool,
 }
 
 impl GeneralForm {
@@ -48,6 +49,7 @@ impl GeneralForm {
             retention_enabled: cfg.raw_json_retention_days.is_some(),
             retention_days: cfg.raw_json_retention_days.unwrap_or(30).to_string(),
             check_for_updates: cfg.check_for_updates,
+            minimize_to_tray: cfg.minimize_to_tray,
         }
     }
 
@@ -90,6 +92,7 @@ impl GeneralForm {
         cfg.raw_json_retention_days = retention;
         cfg.data_dir = data_dir;
         cfg.check_for_updates = self.check_for_updates;
+        cfg.minimize_to_tray = self.minimize_to_tray;
         Ok(())
     }
 }
@@ -123,6 +126,8 @@ mod tests {
             raw_json_retention_days: Some(7),
             generic_jsonl: Vec::new(),
             check_for_updates: false,
+            collect_while_closed: false,
+            minimize_to_tray: true,
         };
         let form = GeneralForm::from_config(&cfg);
         assert_eq!(form.sync_interval, "15");
@@ -195,6 +200,7 @@ mod tests {
             retention_enabled: true,
             retention_days: "90".into(),
             check_for_updates: false,
+            minimize_to_tray: true,
         };
         form.apply(&mut cfg).unwrap();
         cfg.save(&path).unwrap();
@@ -205,6 +211,7 @@ mod tests {
         assert_eq!(back.sync_interval_minutes, 30);
         assert_eq!(back.raw_json_retention_days, Some(90));
         assert!(!back.check_for_updates);
+        assert!(back.minimize_to_tray);
         assert_eq!(GeneralForm::from_config(&back), form);
     }
 }

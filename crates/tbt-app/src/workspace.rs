@@ -43,6 +43,7 @@ pub struct Workspace {
     page: Page,
     views: Vec<(Page, AnyView)>,
     dashboard: Option<Entity<DashboardPage>>,
+    projects: Option<Entity<ProjectsPage>>,
     settings: Option<Entity<SettingsPage>>,
     detail: Option<(SessionId, AnyView)>,
     sync: Entity<CollectorBridge>,
@@ -98,6 +99,35 @@ impl WindowControl {
     }
 }
 
+#[derive(Clone)]
+pub struct Shared {
+    app_state: Entity<AppState>,
+    sync: Entity<CollectorBridge>,
+    data: Arc<dyn DataSource>,
+}
+
+impl gpui::Global for Shared {}
+
+impl Shared {
+    pub fn new(data: Arc<dyn DataSource>, sync: SyncSource, cx: &mut App) -> Shared {
+        let app_state = cx.new(|_| AppState::default());
+        crate::pages::session_detail::debug_open_from_env(&app_state, cx);
+        let sync = {
+            let (app_state, data) = (app_state.clone(), data.clone());
+            cx.new(|cx| CollectorBridge::new(sync, app_state, data, cx))
+        };
+        Shared {
+            app_state,
+            sync,
+            data,
+        }
+    }
+
+    pub fn app_state(&self) -> &Entity<AppState> {
+        &self.app_state
+    }
+}
+
 impl Workspace {
     pub fn new(
         data: Arc<dyn DataSource>,
@@ -106,8 +136,21 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let app_state = cx.new(|_| AppState::default());
-        crate::pages::session_detail::debug_open_from_env(&app_state, cx);
+        let shared = Shared::new(data, sync, cx);
+        Self::with_shared(shared, start, window, cx)
+    }
+
+    pub fn with_shared(
+        shared: Shared,
+        start: Page,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let Shared {
+            app_state,
+            sync,
+            data,
+        } = shared;
         cx.observe(&app_state, |_, _, cx| cx.notify()).detach();
         cx.subscribe_in(
             &app_state,
@@ -122,10 +165,6 @@ impl Workspace {
             },
         )
         .detach();
-        let sync = {
-            let (app_state, data) = (app_state.clone(), data.clone());
-            cx.new(|cx| CollectorBridge::new(sync, app_state, data, cx))
-        };
         let tz = app_state.read(cx).tz();
         let calendar = cx.new(|cx| {
             let mut c =
@@ -154,6 +193,7 @@ impl Workspace {
             page: start,
             views: Vec::new(),
             dashboard: None,
+            projects: None,
             settings: None,
             detail: None,
             sync,
@@ -180,7 +220,11 @@ impl Workspace {
             }
             Page::Sessions => cx.new(|cx| SessionsPage::new(s, d, window, cx)).into(),
             Page::Models => cx.new(|cx| ModelsPage::new(s, d, window, cx)).into(),
-            Page::Projects => cx.new(|cx| ProjectsPage::new(s, d, window, cx)).into(),
+            Page::Projects => {
+                let page = cx.new(|cx| ProjectsPage::new(s, d, window, cx));
+                self.projects = Some(page.clone());
+                page.into()
+            }
             Page::Settings => {
                 let page = cx.new(|cx| SettingsPage::new(s, d, window, cx));
                 cx.observe(&page, |_, _, cx| cx.notify()).detach();
@@ -562,10 +606,14 @@ impl Workspace {
     }
 
     fn render_metric_toggle(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
-        if self.page != Page::Dashboard || self.detail.is_some() {
+        if self.detail.is_some() {
             return None;
         }
-        let current = self.dashboard.as_ref()?.read(cx).metric();
+        let current = match self.page {
+            Page::Dashboard => self.dashboard.as_ref()?.read(cx).metric(),
+            Page::Projects => self.projects.as_ref()?.read(cx).metric(),
+            _ => return None,
+        };
         Some(
             h_flex()
                 .id("dashboard-metric")
@@ -582,8 +630,18 @@ impl Workspace {
                     .selected(current == m)
                     .label(m.label())
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        if let Some(d) = &this.dashboard {
-                            d.update(cx, |d, cx| d.set_metric(m, cx));
+                        match this.page {
+                            Page::Dashboard => {
+                                if let Some(d) = &this.dashboard {
+                                    d.update(cx, |d, cx| d.set_metric(m, cx));
+                                }
+                            }
+                            Page::Projects => {
+                                if let Some(p) = &this.projects {
+                                    p.update(cx, |p, cx| p.set_metric(m, cx));
+                                }
+                            }
+                            _ => {}
                         }
                         cx.notify();
                     }))
@@ -813,12 +871,7 @@ impl Render for Workspace {
     }
 }
 
-pub fn open_main_window(
-    data: Arc<dyn DataSource>,
-    sync: SyncSource,
-    start: Page,
-    cx: &mut App,
-) -> anyhow::Result<()> {
+pub fn open_main_window(shared: Shared, start: Page, cx: &mut App) -> anyhow::Result<()> {
     use gpui::{Bounds, WindowBounds, WindowOptions};
     let bounds = Bounds::centered(None, initial_window_size(cx), cx);
     cx.open_window(
@@ -834,10 +887,7 @@ pub fn open_main_window(
             ..Default::default()
         },
         |window, cx| {
-            let view = cx.new(|cx| Workspace::new(data, sync, start, window, cx));
-            if crate::update::enabled() {
-                crate::update::spawn_check(view.read(cx).app_state().clone(), cx);
-            }
+            let view = cx.new(|cx| Workspace::with_shared(shared, start, window, cx));
             cx.new(|cx| gpui_component::Root::new(view, window, cx))
         },
     )?;
@@ -897,6 +947,40 @@ mod tests {
                     .dashboard
                     .as_ref()
                     .map(|d| d.read(cx).metric())
+            })
+        };
+        assert_eq!(metric(&mut cx), Some(Metric::Cost));
+
+        let toggle = cx.debug_bounds("dashboard-metric").unwrap();
+        let tokens = point(toggle.right() - px(12.), toggle.center().y);
+        cx.simulate_click(tokens, Modifiers::default());
+        assert_eq!(metric(&mut cx), Some(Metric::Tokens));
+    }
+
+    #[gpui::test]
+    fn top_bar_metric_toggle_switches_projects(cx: &mut TestAppContext) {
+        cx.update(gpui_component::init);
+        let mut workspace = None;
+        let window = cx.update(|cx| {
+            cx.open_window(Default::default(), |window, cx| {
+                let data = Arc::new(MockData::new(7, data::now()));
+                let view =
+                    cx.new(|cx| Workspace::new(data, SyncSource::Mock, Page::Projects, window, cx));
+                workspace = Some(view.clone());
+                cx.new(|cx| gpui_component::Root::new(view, window, cx))
+            })
+            .unwrap()
+        });
+        let workspace = workspace.unwrap();
+        let mut cx = VisualTestContext::from_window(window.into(), cx);
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let metric = |cx: &mut VisualTestContext| {
+            cx.update(|_, cx| {
+                workspace
+                    .read(cx)
+                    .projects
+                    .as_ref()
+                    .map(|p| p.read(cx).metric())
             })
         };
         assert_eq!(metric(&mut cx), Some(Metric::Cost));

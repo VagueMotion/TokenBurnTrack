@@ -7,6 +7,7 @@ pub mod data;
 pub mod export;
 pub mod pages;
 pub mod palette;
+pub mod tray;
 pub mod ui;
 pub mod update;
 pub mod workspace;
@@ -84,12 +85,31 @@ pub fn run() {
         .run(move |cx: &mut App| {
             gpui_component::init(cx);
             Theme::change(ThemeMode::Dark, None, cx);
-            cx.on_window_closed(|cx, _| cx.quit()).detach();
-            if let Err(err) =
-                workspace::open_main_window(data.clone(), sync.clone(), start_page(), cx)
-            {
+            cx.set_quit_mode(gpui::QuitMode::Explicit);
+            cx.on_window_closed(|cx, _| {
+                if !tray::keeps_running(cx) {
+                    cx.quit();
+                }
+            })
+            .detach();
+            let shared = workspace::Shared::new(data.clone(), sync.clone(), cx);
+            if update::enabled() {
+                update::spawn_check(shared.app_state().clone(), cx);
+            }
+            cx.set_global(shared.clone());
+            if let Err(err) = workspace::open_main_window(shared, start_page(), cx) {
                 report_error(&format!("failed to open window: {err:#}"));
                 cx.quit();
+                return;
+            }
+            if tbt_collector::CollectorConfig::load_default().is_ok_and(|c| c.minimize_to_tray) {
+                let started = tray::set_enabled(true, cx);
+                cx.spawn(async move |_| {
+                    if let Err(err) = started.await {
+                        eprintln!("tray icon not available: {err:#}");
+                    }
+                })
+                .detach();
             }
         });
 }
