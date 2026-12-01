@@ -4,6 +4,7 @@ use gpui::{
 };
 
 use super::Series;
+use super::curve::curve_through;
 use super::format::{ValueKind, fmt_usd_tick};
 use super::paint::{
     Align, ChartTheme, Hover, LABEL_SIZE, TooltipRow, bounds_size, insert_hitbox, paint_bar,
@@ -166,16 +167,19 @@ fn paint(
         }
     }
 
-    let point_at = |i: usize| {
+    let local_at = |i: usize| {
         let y = layout.cost_y.map(cum.get(i).copied().unwrap_or(0.0));
-        point(origin.x + px(bars.x.center(i)), origin.y + px(y))
+        (bars.x.center(i), y)
+    };
+    let point_at = |i: usize| {
+        let (x, y) = local_at(i);
+        point(origin.x + px(x), origin.y + px(y))
     };
     if n > 1 {
+        let pts: Vec<(f32, f32)> = (0..n).map(local_at).collect();
         let mut line = PathBuilder::stroke(px(2.));
         line.move_to(point_at(0));
-        for i in 1..n {
-            line.line_to(point_at(i));
-        }
+        curve_through(&mut line, origin, &pts);
         if let Ok(path) = line.build() {
             window.paint_path(path, chart.cumulative.color);
         }
