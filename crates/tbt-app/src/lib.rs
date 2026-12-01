@@ -10,6 +10,7 @@ pub mod palette;
 pub mod tray;
 pub mod ui;
 pub mod update;
+pub mod window_state;
 pub mod workspace;
 
 use std::path::PathBuf;
