@@ -218,7 +218,7 @@ impl Usage {
             cache_write_5m: self.cache_write - cache_write_1h,
             cache_write_1h,
             cache_read: self.cache_read + orch.map_or(0, |o| o.cache_read),
-            reasoning: self.reasoning_tokens.min(output),
+            reasoning: self.reasoning_tokens.min(self.output),
         }
     }
 }
@@ -271,7 +271,7 @@ impl Builder<'_> {
             return self.set_title(entry.title.as_deref());
         }
         if self.state.session.is_none() {
-            return self.warn(line, "entry before the session header");
+            return;
         }
         let ts = entry.timestamp.as_deref().and_then(|t| t.parse().ok());
 

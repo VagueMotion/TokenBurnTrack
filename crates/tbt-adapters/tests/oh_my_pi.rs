@@ -129,3 +129,14 @@ fn appended_turns_are_read_incrementally() {
         Some("Consectetur adipiscing")
     );
 }
+
+#[test]
+fn other_jsonl_in_a_session_folder_is_skipped_quietly() {
+    let (_dir, root) = copy_to_temp(&fixture(ROOT));
+    let src = source(&root, &format!("{MAIN_STEM}/changes.jsonl"));
+    std::fs::write(&src.path, "{\"path\":\"src/a.rs\",\"hunks\":2}\n").unwrap();
+    let batch = read_to_end(&OhMyPiAdapter::new(), &src, &Cursor::empty());
+    assert!(batch.events.is_empty());
+    assert!(batch.sessions.is_empty());
+    assert!(batch.warnings.is_empty(), "{:?}", batch.warnings);
+}
