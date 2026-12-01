@@ -17,6 +17,7 @@ use crate::app_state::{AppState, AppStateEvent, relative_time};
 use crate::charts::format::{fmt_count, fmt_micros, fmt_pct, fmt_tokens, micros_to_usd};
 use crate::charts::time::time_zone;
 use crate::data::{self, DataSource, NO_DATA_MESSAGE};
+use crate::pages::dashboard::Metric;
 use crate::palette::categorical;
 use crate::ui::{self, Col};
 
@@ -111,6 +112,7 @@ pub struct TopProject {
     pub index: usize,
     pub label: String,
     pub cost: Micros,
+    pub tokens: u64,
     pub fraction: f64,
 }
 
@@ -119,24 +121,37 @@ pub struct TopProjects {
     pub bars: Vec<TopProject>,
     pub rest_count: usize,
     pub rest_cost: Micros,
+    pub rest_tokens: u64,
 }
 
-pub fn top_by_cost(projects: &[ProjectStats], n: usize) -> TopProjects {
-    let order = sort_projects(projects, ProjectSort::Cost, true);
+fn metric_value(p: &ProjectStats, metric: Metric) -> f64 {
+    match metric {
+        Metric::Cost => micros_to_usd(p.cost),
+        Metric::Tokens => p.tokens.total() as f64,
+    }
+}
+
+pub fn top_by(projects: &[ProjectStats], n: usize, metric: Metric) -> TopProjects {
+    let key = match metric {
+        Metric::Cost => ProjectSort::Cost,
+        Metric::Tokens => ProjectSort::Tokens,
+    };
+    let order = sort_projects(projects, key, true);
     let max = order
         .first()
-        .map(|&i| micros_to_usd(projects[i].cost))
+        .map(|&i| metric_value(&projects[i], metric))
         .unwrap_or(0.0);
     let bars = order
         .iter()
         .take(n)
-        .filter(|&&i| projects[i].cost > Micros::ZERO)
+        .filter(|&&i| metric_value(&projects[i], metric) > 0.0)
         .map(|&i| TopProject {
             index: i,
             label: project_label(&projects[i]),
             cost: projects[i].cost,
+            tokens: projects[i].tokens.total(),
             fraction: if max > 0.0 {
-                micros_to_usd(projects[i].cost) / max
+                metric_value(&projects[i], metric) / max
             } else {
                 0.0
             },
@@ -151,6 +166,7 @@ pub fn top_by_cost(projects: &[ProjectStats], n: usize) -> TopProjects {
         bars,
         rest_count: rest.len(),
         rest_cost: rest.iter().map(|p| p.cost).sum(),
+        rest_tokens: rest.iter().map(|p| p.tokens.total()).sum(),
     }
 }
 
@@ -218,6 +234,7 @@ pub struct ProjectsPage {
     state: Loadable<ProjectsData>,
     sort: ProjectSort,
     desc: bool,
+    metric: Metric,
     expanded: HashSet<ProjectId>,
     _load: Task<()>,
     _subscription: Subscription,
@@ -238,6 +255,7 @@ impl ProjectsPage {
             state: Loadable::Loading,
             sort: ProjectSort::Cost,
             desc: true,
+            metric: Metric::default(),
             expanded: HashSet::new(),
             _load: Task::ready(()),
             _subscription: subscription,
@@ -254,6 +272,15 @@ impl ProjectsPage {
             move || ProjectsData::load(&*data, &filter),
             |this, state, _| this.state = state,
         );
+    }
+
+    pub fn metric(&self) -> Metric {
+        self.metric
+    }
+
+    pub fn set_metric(&mut self, metric: Metric, cx: &mut Context<Self>) {
+        self.metric = metric;
+        cx.notify();
     }
 
     fn sort_by(&mut self, key: ProjectSort, cx: &mut Context<Self>) {
@@ -276,12 +303,19 @@ impl ProjectsPage {
     fn render_top(&self, projects: &[ProjectStats], cx: &Context<Self>) -> AnyElement {
         let t = cx.theme();
         let (fg, muted, track) = (t.foreground, t.muted_foreground, t.border.opacity(0.4));
-        let top = top_by_cost(projects, TOP_N);
-        let title = format!("Top {} projects by cost", top.bars.len().max(1));
+        let metric = self.metric;
+        let top = top_by(projects, TOP_N, metric);
+        let (by, empty) = match metric {
+            Metric::Cost => ("cost", "No priced usage in range"),
+            Metric::Tokens => ("tokens", "No token usage in range"),
+        };
+        let fmt = |cost: Micros, tokens: u64| match metric {
+            Metric::Cost => fmt_micros(cost),
+            Metric::Tokens => fmt_tokens(tokens),
+        };
+        let title = format!("Top {} projects by {by}", top.bars.len().max(1));
         ui::card(title, cx)
-            .when(top.bars.is_empty(), |d| {
-                d.child(ui::muted_text("No priced usage in range", cx))
-            })
+            .when(top.bars.is_empty(), |d| d.child(ui::muted_text(empty, cx)))
             .children(top.bars.iter().map(|b| {
                 let p = &projects[b.index];
                 h_flex()
@@ -310,7 +344,7 @@ impl ProjectsPage {
                             .flex()
                             .justify_end()
                             .text_color(fg)
-                            .child(fmt_micros(b.cost)),
+                            .child(fmt(b.cost, b.tokens)),
                     )
             }))
             .when(top.rest_count > 0, |d| {
@@ -322,7 +356,7 @@ impl ProjectsPage {
                     } else {
                         "projects"
                     },
-                    fmt_micros(top.rest_cost)
+                    fmt(top.rest_cost, top.rest_tokens)
                 )))
             })
             .into_any_element()
@@ -648,7 +682,7 @@ mod tests {
     fn top_by_cost_keeps_rest_and_skips_free_projects() {
         let mut s = sample();
         s.push(project(4, Some("/src/free"), 0, 2, "2026-11-19T10:00:00Z"));
-        let top = top_by_cost(&s, 2);
+        let top = top_by(&s, 2, Metric::Cost);
         assert_eq!(
             top.bars.iter().map(|b| b.index).collect::<Vec<_>>(),
             vec![1, 3]
@@ -659,11 +693,27 @@ mod tests {
         assert_eq!(top.rest_count, 3);
         assert_eq!(top.rest_cost, Micros(6_000_000));
 
-        let all = top_by_cost(&s, 10);
+        let all = top_by(&s, 10, Metric::Cost);
         assert_eq!(all.bars.len(), 4);
         assert_eq!(all.rest_count, 1);
         assert_eq!(all.rest_cost, Micros::ZERO);
-        assert_eq!(top_by_cost(&[], 5), TopProjects::default());
+        assert_eq!(top_by(&[], 5, Metric::Cost), TopProjects::default());
+    }
+
+    #[test]
+    fn top_by_tokens_ranks_by_token_total() {
+        let mut s = sample();
+        s.push(project(4, Some("/src/free"), 0, 2, "2026-11-19T10:00:00Z"));
+        let top = top_by(&s, 2, Metric::Tokens);
+        assert_eq!(
+            top.bars.iter().map(|b| b.index).collect::<Vec<_>>(),
+            vec![2, 0]
+        );
+        assert_eq!(top.bars[0].tokens, 440);
+        assert_eq!(top.bars[0].fraction, 1.0);
+        assert!((top.bars[1].fraction - 110.0 / 440.0).abs() < 1e-9);
+        assert_eq!(top.rest_count, 3);
+        assert_eq!(top.rest_tokens, 66 + 44 + 22);
     }
 
     #[test]
