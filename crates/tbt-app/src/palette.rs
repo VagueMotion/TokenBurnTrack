@@ -44,6 +44,7 @@ pub fn harness_label(id: &HarnessId) -> String {
         "openclaw" => "OpenClaw".to_owned(),
         "hermes_agent" => "Hermes Agent".to_owned(),
         "oh_my_pi" => "oh-my-pi".to_owned(),
+        "trae_cli" => "TRAE CLI".to_owned(),
         other => other.to_owned(),
     }
 }

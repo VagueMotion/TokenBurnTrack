@@ -82,6 +82,11 @@ const FIXTURE_SETS: &[FixtureSet] = &[
         split_jsonl: true,
     },
     FixtureSet {
+        adapter: trae_cli,
+        root: "trae_cli/0.200.19/sessions",
+        split_jsonl: true,
+    },
+    FixtureSet {
         adapter: cursor,
         root: "cursor/3.31.15/User/globalStorage",
         split_jsonl: false,
@@ -130,6 +135,10 @@ fn hermes_agent() -> Arc<dyn HarnessAdapter> {
 
 fn oh_my_pi() -> Arc<dyn HarnessAdapter> {
     Arc::new(tbt_adapters::OhMyPiAdapter::new())
+}
+
+fn trae_cli() -> Arc<dyn HarnessAdapter> {
+    Arc::new(tbt_adapters::TraeCliAdapter::new())
 }
 
 fn cursor() -> Arc<dyn HarnessAdapter> {
@@ -321,6 +330,7 @@ fn reference_matches_golden_counts() {
             ("oh_my_pi", 7),
             ("openclaw", 6),
             ("opencode", 33),
+            ("trae_cli", 6),
             ("zed", 4),
         ]
         .into_iter()

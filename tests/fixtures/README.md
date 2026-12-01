@@ -482,3 +482,7 @@ Synthetic, built from upstream docs and source. See `pi/README.md`.
 ## oh-my-pi (`oh_my_pi/`)
 
 Synthetic, built from upstream source. See `oh_my_pi/README.md`.
+
+## TRAE CLI (`trae_cli/`)
+
+Synthetic, built from other readers' notes on TRAE CLI 2.x. See `trae_cli/README.md`.

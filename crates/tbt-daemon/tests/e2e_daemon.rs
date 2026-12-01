@@ -5,8 +5,8 @@ use std::time::{Duration, SystemTime};
 
 use tbt_collector::{CollectorLock, LockAttempt};
 
-const SOURCES: u64 = 49;
-const EVENTS: i64 = 698;
+const SOURCES: u64 = 52;
+const EVENTS: i64 = 704;
 const GOLDEN: &[(&str, i64)] = &[
     ("antigravity", 5),
     ("claude_code", 204),
@@ -23,6 +23,7 @@ const GOLDEN: &[(&str, i64)] = &[
     ("oh_my_pi", 7),
     ("openclaw", 6),
     ("opencode", 33),
+    ("trae_cli", 6),
     ("zed", 4),
 ];
 
@@ -111,6 +112,10 @@ impl Sandbox {
         copy_tree(
             &f.join("oh_my_pi/19.4.0/sessions"),
             &sb.path("home/.omp/agent/sessions"),
+        );
+        copy_tree(
+            &f.join("trae_cli/0.200.19/sessions"),
+            &sb.path("home/.trae/cli/sessions"),
         );
         copy_tree(
             &f.join("copilot_cli/1.0.4/session-state"),

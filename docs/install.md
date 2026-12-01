@@ -108,7 +108,7 @@ flatpak-builder --user --install --force-clean build-dir packaging/flatpak/io.Va
 flatpak run io.VagueMotion.TokenBurnTrack
 ```
 
-The sandbox can read `~/.claude`, `~/.codex`, `~/.copilot/session-state`, `~/.gemini`, `~/.grok`, `~/.lmstudio/conversations`, `~/.pi/agent/sessions`, `~/.omp/agent/sessions`, `~/.dsh/sessions` and Zed's `threads` folder (`~/.local/share/zed/threads`, or
+The sandbox can read `~/.claude`, `~/.codex`, `~/.copilot/session-state`, `~/.gemini`, `~/.grok`, `~/.lmstudio/conversations`, `~/.pi/agent/sessions`, `~/.omp/agent/sessions`, `~/.trae/cli/sessions`, `~/.trae/cli/archived_sessions`, `~/.dsh/sessions` and Zed's `threads` folder (`~/.local/share/zed/threads`, or
 `~/.var/app/dev.zed.Zed/data/zed/threads` for the Zed Flatpak), and can read and write
 `~/.local/share/opencode`, `~/.local/share/goose/sessions`, `~/.openclaw/agents` and `~/.hermes` (SQLite needs to create the
 `-shm` file of a database in WAL mode). Config and data stay in the usual host locations (`~/.config/tokenburntrack`,

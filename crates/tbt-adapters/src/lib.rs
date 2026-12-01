@@ -45,7 +45,8 @@ pub use cursor::CursorAdapter;
     feature = "antigravity",
     feature = "zed",
     feature = "goose",
-    feature = "hermes_agent"
+    feature = "hermes_agent",
+    feature = "trae_cli"
 ))]
 mod models;
 
@@ -123,6 +124,12 @@ pub mod oh_my_pi;
 
 #[cfg(feature = "oh_my_pi")]
 pub use oh_my_pi::OhMyPiAdapter;
+
+#[cfg(feature = "trae_cli")]
+pub mod trae_cli;
+
+#[cfg(feature = "trae_cli")]
+pub use trae_cli::TraeCliAdapter;
 
 #[cfg(feature = "generic_jsonl")]
 pub mod generic_jsonl;

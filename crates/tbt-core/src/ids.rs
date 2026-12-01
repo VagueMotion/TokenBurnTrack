@@ -23,6 +23,7 @@ impl HarnessId {
     pub const OPENCLAW: HarnessId = HarnessId(Cow::Borrowed("openclaw"));
     pub const OPENCODE: HarnessId = HarnessId(Cow::Borrowed("opencode"));
     pub const PI: HarnessId = HarnessId(Cow::Borrowed("pi"));
+    pub const TRAE_CLI: HarnessId = HarnessId(Cow::Borrowed("trae_cli"));
     pub const ZED: HarnessId = HarnessId(Cow::Borrowed("zed"));
 
     pub fn new(id: impl Into<String>) -> Self {

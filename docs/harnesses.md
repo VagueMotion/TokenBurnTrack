@@ -20,6 +20,7 @@ Source files are only ever read. Changing where a harness is read from is covere
 | Goose | `~/.local/share/goose/sessions/sessions.db` (opened read-only; Windows `%APPDATA%\Block\goose\data\sessions`) |
 | DeepSeek Harness | `~/.dsh/sessions/<project>/<session>/session.v4.jsonl.zstd` (the newest log generation per session; plain `.jsonl` logs too) |
 | OpenClaw | `~/.openclaw/agents/<agent>/agent/openclaw-agent.sqlite` (opened read-only) |
+| TRAE CLI | `~/.trae/cli/sessions/YYYY/MM/DD/*.jsonl` and `~/.trae/cli/archived_sessions` (TRAE CLI 2.x) |
 | Hermes Agent | `~/.hermes/state.db` and each profile's `~/.hermes/profiles/<profile>/state.db` (opened read-only; Windows `%LOCALAPPDATA%\hermes`) |
 | Generic JSONL | any JSONL log you describe in `config.toml` (see [configuration.md](configuration.md)) |
 
@@ -94,3 +95,10 @@ the session that started them. A fork skips the turns it copied from its parent.
 Transcripts that oh-my-pi has compressed (`.jsonl.gz`) are not read. Under Flatpak only
 `~/.omp/agent/sessions` is readable, so profiles and an XDG data folder need a
 `flatpak override`.
+
+**TRAE CLI.** Built from other open-source readers' notes on TRAE CLI 2.x, not real logs.
+TRAE CLI 2.x writes Codex-style rollouts, so they are read like Codex sessions. Calls
+made through TRAE's own service are priced by the model's vendor (`gpt-*` as OpenAI,
+`claude-*` as Anthropic and so on); other models keep the `trae` provider and have no
+price. TRAE CLI 1.x and the TRAE IDE are not read: the IDE keeps its chats in an encrypted
+database without token counts.

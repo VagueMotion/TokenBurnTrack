@@ -35,6 +35,7 @@ pub const BUILTIN_SETS: &[(HarnessId, &str)] = &[
     (HarnessId::OPENCLAW, "openclaw/2026.11.12/state"),
     (HarnessId::HERMES_AGENT, "hermes_agent/2026.12.1/home"),
     (HarnessId::OH_MY_PI, "oh_my_pi/19.4.0/sessions"),
+    (HarnessId::TRAE_CLI, "trae_cli/0.200.19/sessions"),
 ];
 
 pub const GENERIC_SETS: &[(&str, &str)] = &[
@@ -60,11 +61,12 @@ pub const GOLDEN: &[(&str, i64)] = &[
     ("openclaw", 6),
     ("opencode", 33),
     ("pi", 6),
+    ("trae_cli", 6),
     ("zed", 4),
 ];
 
-pub const GOLDEN_TOTAL: u64 = 710;
-pub const SOURCES: u64 = 56;
+pub const GOLDEN_TOTAL: u64 = 716;
+pub const SOURCES: u64 = 59;
 
 pub const KNOWN_WARNINGS: &[(&str, &str, u64, &str)] = &[
     (

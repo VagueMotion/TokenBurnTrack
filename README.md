@@ -161,6 +161,7 @@ The screenshots use anonymized fixture data.
 | Goose | 🧪 | Passive reader `~/.local/share/goose/sessions/sessions.db` |
 | DeepSeek Harness | 🧪 | Passive reader `~/.dsh/sessions/**/session.v*.jsonl.zstd` |
 | OpenClaw | 🧪 | Passive reader `~/.openclaw/agents/*/agent/openclaw-agent.sqlite` |
+| TRAE CLI | 🧪 | Passive reader `~/.trae/cli/sessions/**/*.jsonl` (TRAE CLI 2.x; not the TRAE IDE) |
 | Hermes Agent | 🧪 | Passive reader `~/.hermes/state.db` and `~/.hermes/profiles/*/state.db` |
 | Generic JSONL | ⚙️ | Passive reader for any JSONL log described in `config.toml` |
 

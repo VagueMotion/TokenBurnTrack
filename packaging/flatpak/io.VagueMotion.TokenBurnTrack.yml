@@ -18,6 +18,8 @@ finish-args:
   - --filesystem=~/.lmstudio-home-pointer:ro
   - --filesystem=~/.pi/agent/sessions:ro
   - --filesystem=~/.omp/agent/sessions:ro
+  - --filesystem=~/.trae/cli/sessions:ro
+  - --filesystem=~/.trae/cli/archived_sessions:ro
   - --filesystem=~/.dsh/sessions:ro
   - --filesystem=xdg-data/zed/threads:ro
   - --filesystem=~/.var/app/dev.zed.Zed/data/zed/threads:ro
