@@ -67,6 +67,11 @@ const FIXTURE_SETS: &[FixtureSet] = &[
         split_jsonl: false,
     },
     FixtureSet {
+        adapter: openclaw,
+        root: "openclaw/2026.11.12/state",
+        split_jsonl: false,
+    },
+    FixtureSet {
         adapter: cursor,
         root: "cursor/3.31.15/User/globalStorage",
         split_jsonl: false,
@@ -103,6 +108,10 @@ fn goose() -> Arc<dyn HarnessAdapter> {
 
 fn deepseek_harness() -> Arc<dyn HarnessAdapter> {
     Arc::new(tbt_adapters::DeepSeekHarnessAdapter::new())
+}
+
+fn openclaw() -> Arc<dyn HarnessAdapter> {
+    Arc::new(tbt_adapters::OpenClawAdapter::new())
 }
 
 fn cursor() -> Arc<dyn HarnessAdapter> {
@@ -290,6 +299,7 @@ fn reference_matches_golden_counts() {
             ("gemini_cli", 12),
             ("goose", 7),
             ("lmstudio", 4),
+            ("openclaw", 6),
             ("opencode", 33),
             ("zed", 4),
         ]

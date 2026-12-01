@@ -18,6 +18,7 @@ impl HarnessId {
     pub const GEMINI_CLI: HarnessId = HarnessId(Cow::Borrowed("gemini_cli"));
     pub const GROK_BUILD: HarnessId = HarnessId(Cow::Borrowed("grok_build"));
     pub const LMSTUDIO: HarnessId = HarnessId(Cow::Borrowed("lmstudio"));
+    pub const OPENCLAW: HarnessId = HarnessId(Cow::Borrowed("openclaw"));
     pub const OPENCODE: HarnessId = HarnessId(Cow::Borrowed("opencode"));
     pub const PI: HarnessId = HarnessId(Cow::Borrowed("pi"));
     pub const ZED: HarnessId = HarnessId(Cow::Borrowed("zed"));

@@ -5,8 +5,8 @@ use std::time::{Duration, SystemTime};
 
 use tbt_collector::{CollectorLock, LockAttempt};
 
-const SOURCES: u64 = 41;
-const EVENTS: i64 = 678;
+const SOURCES: u64 = 43;
+const EVENTS: i64 = 684;
 const GOLDEN: &[(&str, i64)] = &[
     ("antigravity", 5),
     ("claude_code", 204),
@@ -19,6 +19,7 @@ const GOLDEN: &[(&str, i64)] = &[
     ("in_house_agent", 4),
     ("llm_proxy", 6),
     ("lmstudio", 4),
+    ("openclaw", 6),
     ("opencode", 33),
     ("zed", 4),
 ];
@@ -96,6 +97,10 @@ impl Sandbox {
         copy_tree(
             &f.join("deepseek_harness/v4/sessions"),
             &sb.path("home/.dsh/sessions"),
+        );
+        copy_tree(
+            &f.join("openclaw/2026.11.12/state"),
+            &sb.path("home/.openclaw"),
         );
         copy_tree(
             &f.join("copilot_cli/1.0.4/session-state"),

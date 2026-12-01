@@ -5,7 +5,8 @@ pub mod discover;
     feature = "cursor",
     feature = "antigravity",
     feature = "zed",
-    feature = "goose"
+    feature = "goose",
+    feature = "openclaw"
 ))]
 mod sqlite;
 
@@ -84,6 +85,12 @@ pub mod deepseek_harness;
 
 #[cfg(feature = "deepseek_harness")]
 pub use deepseek_harness::DeepSeekHarnessAdapter;
+
+#[cfg(feature = "openclaw")]
+pub mod openclaw;
+
+#[cfg(feature = "openclaw")]
+pub use openclaw::OpenClawAdapter;
 
 #[cfg(feature = "gemini_cli")]
 pub mod gemini_cli;

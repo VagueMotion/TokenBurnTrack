@@ -18,6 +18,7 @@ Source files are only ever read. Changing where a harness is read from is covere
 | Zed Agent | `~/.local/share/zed/threads/threads.db` (Zed's own agent; opened read-only; Zed Flatpak `~/.var/app/dev.zed.Zed/data/zed/threads`, macOS `~/Library/Application Support/Zed/threads`, Windows `%LOCALAPPDATA%\Zed\threads`) |
 | Goose | `~/.local/share/goose/sessions/sessions.db` (opened read-only; Windows `%APPDATA%\Block\goose\data\sessions`) |
 | DeepSeek Harness | `~/.dsh/sessions/<project>/<session>/session.v4.jsonl.zstd` (the newest log generation per session; plain `.jsonl` logs too) |
+| OpenClaw | `~/.openclaw/agents/<agent>/agent/openclaw-agent.sqlite` (opened read-only) |
 | Generic JSONL | any JSONL log you describe in `config.toml` (see [configuration.md](configuration.md)) |
 
 ## Notes per harness
@@ -67,3 +68,11 @@ summaries; session titles written by a model are not counted, since their usage 
 saved. A fork skips the rows it copied from its parent, and subagents are their own
 sessions linked to their parent. The `deepseek-official`, `deepseek-account` and
 `deepseek-messages` providers are priced as `deepseek`; other providers keep their name.
+
+**OpenClaw.** Built from OpenClaw's source, not real sessions. It reads the usage OpenClaw
+records on each model reply in its per-agent database, the same usage OpenClaw's own usage
+report counts. Transcripts that OpenClaw has moved to cold storage (by default after 30 days
+without activity) are not read, so a session that went cold before the first sync is
+missing. Rows a fork copied from its parent are skipped. Replies run through a CLI backend
+such as Claude CLI are in OpenClaw's transcript too, so they may also be counted by that
+CLI's own harness. A PostgreSQL-backed OpenClaw is not read.

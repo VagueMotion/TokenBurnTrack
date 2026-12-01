@@ -404,6 +404,40 @@ Format notes:
   `<session>:<turn>:<step>`, attempts `<session>:<turn>:<step>:attempt:<n>` and compactions
   `<session>:compaction:<id>`, so a migrated log does not count twice.
 
+## OpenClaw (`openclaw/2026.11.12/state/agents/<agent>/agent/openclaw-agent.sqlite`)
+
+Synthetic: no real sessions were available. `openclaw/gen_db.py` (Python 3.14+, for
+`compression.zstd`) writes the databases with the `session_nodes`, `session_windows` and
+`transcript_events` columns the adapter reads, following `src/state/openclaw-agent-schema.sql`
+in the OpenClaw repository (2026.11.12, agent schema 45).
+
+| Agent / session | Scenario |
+|---|---|
+| `main` / `…1c01` | `anthropic` / `claude-sonnet-4-5`: a reply with 5-minute and 1-hour cache writes, a zstd-compressed reply with reasoning, a reply with `usageReport.state: "unavailable"` (skipped), a reply without provider or model (taken from the window), a cold-archived row without a payload (skipped) |
+| `main` / `…1c02` | fork of `…1c01` (`parentSession`, `inheritedThrough`): copies the first replies, then one new reply |
+| `main` / `…1c03` | `openrouter` / `z-ai/glm-4.6` with a `provider-billed` cost, no title |
+| `work` / `…1c04` | agent schema 21 `transcript_events` (no `event_zstd`, no `message_role`) |
+
+Format notes:
+
+- Location: `$OPENCLAW_STATE_DIR` (default `~/.openclaw`), then
+  `agents/<agent id>/agent/openclaw-agent.sqlite`. WAL journal mode.
+- `transcript_events(session_id, seq, event_json, created_at, event_zstd, message_role, …)`
+  holds one transcript event per row. The event is in `event_json`, or zstd-compressed in
+  `event_zstd`; both are `NULL` once the transcript moved to cold storage
+  (`sessions/cold/<sha256>.jsonl.zst`, not read). `created_at` is in ms.
+- The first event is the header (`type: "session"`, `id`, `timestamp`, `cwd`, and on a
+  fork `parentSession` and `inheritedThrough`). Messages are
+  `{type: "message", id, parentId, timestamp, message: {role, provider, model, usage,
+  timestamp}}`; `id` is a UUID that a fork keeps on the events it copies. `usage` has
+  `input` (without cache), `output`, `cacheRead`, `cacheWrite` (with the `cacheWrite1h`
+  subset), `reasoningTokens` and `cost` (`totalOrigin: "provider-billed"` when the provider
+  reported it, otherwise OpenClaw's estimate).
+- `session_windows` has one row per transcript: `previous_session_id` and `reason`
+  (`fork`, `reset`, `compaction`, …), `display_name`, `model_provider`, `model`.
+- The adapter keeps the last `seq` per session in its cursor and keys usage by the event
+  `id`. On a fork it skips events dated at or before the header, which are the copies.
+
 ## Database snapshots (`db/`)
 
 - `db/wave2/tbt.db`: a TokenBurnTrack database written by the Wave 2 code (`wave2-done` tag,

@@ -18,6 +18,7 @@ default = [
     "zed",
     "goose",
     "deepseek_harness",
+    "openclaw",
     "gemini_cli",
     "grok_build",
     "pi",
@@ -33,6 +34,7 @@ lmstudio = []
 zed = ["dep:rusqlite", "dep:ruzstd"]
 goose = ["dep:rusqlite"]
 deepseek_harness = ["dep:ruzstd"]
+openclaw = ["dep:rusqlite", "dep:ruzstd"]
 gemini_cli = []
 grok_build = []
 pi = []
