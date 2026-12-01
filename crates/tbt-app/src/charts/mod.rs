@@ -1,4 +1,5 @@
 mod bar;
+mod curve;
 pub mod format;
 mod heatmap;
 mod line;

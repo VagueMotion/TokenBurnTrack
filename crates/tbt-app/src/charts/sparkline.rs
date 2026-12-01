@@ -1,5 +1,6 @@
 use gpui::{Hsla, IntoElement, PathBuilder, Styled, canvas, point, px};
 
+use super::curve::curve_through;
 use super::paint::bounds_size;
 use super::scale::LinearScale;
 use super::stack::max_value;
@@ -35,9 +36,8 @@ pub fn sparkline(values: Vec<f64>, color: Hsla) -> impl IntoElement + Styled {
             let at = |(x, y): (f32, f32)| point(o.x + px(x), o.y + px(y));
             let mut area = PathBuilder::fill();
             area.move_to(at((pts[0].0, h)));
-            for p in &pts {
-                area.line_to(at(*p));
-            }
+            area.line_to(at(pts[0]));
+            curve_through(&mut area, o, &pts);
             area.line_to(at((pts[pts.len() - 1].0, h)));
             area.close();
             if let Ok(path) = area.build() {
@@ -45,9 +45,7 @@ pub fn sparkline(values: Vec<f64>, color: Hsla) -> impl IntoElement + Styled {
             }
             let mut line = PathBuilder::stroke(px(1.5));
             line.move_to(at(pts[0]));
-            for p in &pts[1..] {
-                line.line_to(at(*p));
-            }
+            curve_through(&mut line, o, &pts);
             if let Ok(path) = line.build() {
                 window.paint_path(path, color);
             }
