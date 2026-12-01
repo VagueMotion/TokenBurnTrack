@@ -19,6 +19,7 @@ Source files are only ever read. Changing where a harness is read from is covere
 | Goose | `~/.local/share/goose/sessions/sessions.db` (opened read-only; Windows `%APPDATA%\Block\goose\data\sessions`) |
 | DeepSeek Harness | `~/.dsh/sessions/<project>/<session>/session.v4.jsonl.zstd` (the newest log generation per session; plain `.jsonl` logs too) |
 | OpenClaw | `~/.openclaw/agents/<agent>/agent/openclaw-agent.sqlite` (opened read-only) |
+| Hermes Agent | `~/.hermes/state.db` and each profile's `~/.hermes/profiles/<profile>/state.db` (opened read-only; Windows `%LOCALAPPDATA%\hermes`) |
 | Generic JSONL | any JSONL log you describe in `config.toml` (see [configuration.md](configuration.md)) |
 
 ## Notes per harness
@@ -76,3 +77,11 @@ without activity) are not read, so a session that went cold before the first syn
 missing. Rows a fork copied from its parent are skipped. Replies run through a CLI backend
 such as Claude CLI are in OpenClaw's transcript too, so they may also be counted by that
 CLI's own harness. A PostgreSQL-backed OpenClaw is not read.
+
+**Hermes Agent.** Built from Hermes Agent's source, not real sessions. Hermes keeps only a
+running token total per session, model, provider and task (the main loop and auxiliary
+calls such as title generation or vision), so each usage row covers the calls since the
+previous read and is timed at the last call. Hermes's own cost estimates are not used.
+Subagents are linked to the session that started them; sessions that continue after a
+compression stand on their own. Models served by LM Studio or a `custom` endpoint keep that
+provider, so they have no price.

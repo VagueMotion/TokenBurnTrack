@@ -63,6 +63,7 @@ environment variable the harness itself uses:
 | Goose | `GOOSE_PATH_ROOT`, `XDG_DATA_HOME` (not Windows) |
 | DeepSeek Harness | `DSH_HOME` |
 | OpenClaw | `OPENCLAW_STATE_DIR` |
+| Hermes Agent | `HERMES_HOME` |
 | Generic JSONL | `roots` in its `[[generic_jsonl]]` table |
 
 The scheduled `tbt-daemon` does not see variables exported by your shell; see

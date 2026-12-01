@@ -160,6 +160,7 @@ The screenshots use anonymized fixture data.
 | Goose | 🧪 | Passive reader `~/.local/share/goose/sessions/sessions.db` |
 | DeepSeek Harness | 🧪 | Passive reader `~/.dsh/sessions/**/session.v*.jsonl.zstd` |
 | OpenClaw | 🧪 | Passive reader `~/.openclaw/agents/*/agent/openclaw-agent.sqlite` |
+| Hermes Agent | 🧪 | Passive reader `~/.hermes/state.db` and `~/.hermes/profiles/*/state.db` |
 | Generic JSONL | ⚙️ | Passive reader for any JSONL log described in `config.toml` |
 
 ✅ tested on real logs · 🧪 built from upstream source or schema, no real logs yet ·

@@ -72,6 +72,11 @@ const FIXTURE_SETS: &[FixtureSet] = &[
         split_jsonl: false,
     },
     FixtureSet {
+        adapter: hermes_agent,
+        root: "hermes_agent/2026.12.1/home",
+        split_jsonl: false,
+    },
+    FixtureSet {
         adapter: cursor,
         root: "cursor/3.31.15/User/globalStorage",
         split_jsonl: false,
@@ -112,6 +117,10 @@ fn deepseek_harness() -> Arc<dyn HarnessAdapter> {
 
 fn openclaw() -> Arc<dyn HarnessAdapter> {
     Arc::new(tbt_adapters::OpenClawAdapter::new())
+}
+
+fn hermes_agent() -> Arc<dyn HarnessAdapter> {
+    Arc::new(tbt_adapters::HermesAgentAdapter::new())
 }
 
 fn cursor() -> Arc<dyn HarnessAdapter> {
@@ -298,6 +307,7 @@ fn reference_matches_golden_counts() {
             ("deepseek_harness", 9),
             ("gemini_cli", 12),
             ("goose", 7),
+            ("hermes_agent", 7),
             ("lmstudio", 4),
             ("openclaw", 6),
             ("opencode", 33),

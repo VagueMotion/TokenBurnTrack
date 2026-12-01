@@ -438,6 +438,35 @@ Format notes:
 - The adapter keeps the last `seq` per session in its cursor and keys usage by the event
   `id`. On a fork it skips events dated at or before the header, which are the copies.
 
+## Hermes Agent (`hermes_agent/2026.12.1/home/`)
+
+Synthetic: no real sessions were available. `hermes_agent/gen_db.py` writes `state.db` and
+`profiles/work/state.db` with the `sessions` and `session_model_usage` tables from
+`persistence/sqlite/_schema_ddl.py` in the Hermes Agent repository (main on 2026-12-01,
+schema 33).
+
+| Database / session | Scenario |
+|---|---|
+| `state.db` / `…a1b2c3` | `claude-sonnet-4-5` via `anthropic`, then `gpt-5.1-codex` via `openai-codex` after a model switch; a `title_generation` call through `openrouter`; a `vision` row with no tokens (skipped) |
+| `state.db` / `…d4e5f6` | subagent (`source: subagent`, `_delegate_from` in `model_config`) on `deepseek-chat` |
+| `state.db` / `…0a1b2c` | compression continuation of `…a1b2c3` on `lmstudio` (not linked as a subagent) |
+| `state.db` / `…9f8e7d` | usage row without `last_seen` or model (timed at the session's `last_activity_at`) |
+| `profiles/work/state.db` / `…c3d4e5` | gateway session on `nous` / `moonshotai/kimi-k2` |
+
+Format notes:
+
+- Location: `$HERMES_HOME` (default `~/.hermes`, Windows `%LOCALAPPDATA%\hermes`), with
+  one `state.db` per profile under `profiles/<name>/`. WAL journal mode.
+- `session_model_usage` holds a running total per `(session_id, model, billing_provider,
+  billing_base_url, billing_mode, task)`; every API call adds to it. `task` is `''` for the
+  main loop and names auxiliary calls. `input_tokens` is already without cache;
+  `reasoning_tokens` is part of `output_tokens`. `first_seen` and `last_seen` are Unix
+  seconds.
+- `sessions` gives `source`, `parent_session_id`, `model_config` (JSON), `title`, `cwd`,
+  `git_branch`, `started_at`, `ended_at` and `last_activity_at`. Its own token columns
+  leave out auxiliary calls and are not read.
+- The adapter keeps each row's last total in its cursor and emits the growth since then.
+
 ## Database snapshots (`db/`)
 
 - `db/wave2/tbt.db`: a TokenBurnTrack database written by the Wave 2 code (`wave2-done` tag,

@@ -33,6 +33,7 @@ pub const BUILTIN_SETS: &[(HarnessId, &str)] = &[
     (HarnessId::GOOSE, "goose/1.61.0/sessions"),
     (HarnessId::DEEPSEEK_HARNESS, "deepseek_harness/v4/sessions"),
     (HarnessId::OPENCLAW, "openclaw/2026.11.12/state"),
+    (HarnessId::HERMES_AGENT, "hermes_agent/2026.12.1/home"),
 ];
 
 pub const GENERIC_SETS: &[(&str, &str)] = &[
@@ -50,6 +51,7 @@ pub const GOLDEN: &[(&str, i64)] = &[
     ("gemini_cli", 12),
     ("goose", 7),
     ("grok_build", 6),
+    ("hermes_agent", 7),
     (IN_HOUSE, 4),
     (LLM_PROXY, 6),
     ("lmstudio", 4),
@@ -59,8 +61,8 @@ pub const GOLDEN: &[(&str, i64)] = &[
     ("zed", 4),
 ];
 
-pub const GOLDEN_TOTAL: u64 = 696;
-pub const SOURCES: u64 = 50;
+pub const GOLDEN_TOTAL: u64 = 703;
+pub const SOURCES: u64 = 52;
 
 pub const KNOWN_WARNINGS: &[(&str, &str, u64, &str)] = &[
     (

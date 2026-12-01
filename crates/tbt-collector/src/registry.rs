@@ -25,6 +25,7 @@ pub fn builtin_adapters(config: &CollectorConfig) -> Vec<Arc<dyn HarnessAdapter>
         Arc::new(tbt_adapters::GooseAdapter::new()),
         Arc::new(tbt_adapters::DeepSeekHarnessAdapter::new()),
         Arc::new(tbt_adapters::OpenClawAdapter::new()),
+        Arc::new(tbt_adapters::HermesAgentAdapter::new()),
     ];
     adapters.extend(generic_adapters(config));
     adapters
