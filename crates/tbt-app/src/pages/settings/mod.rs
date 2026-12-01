@@ -104,6 +104,8 @@ struct GeneralInputs {
     privacy: PrivacyLevel,
     retention_on: bool,
     check_updates: bool,
+    collect_while_closed: bool,
+    autostart_pending: bool,
     errors: Vec<String>,
 }
 
@@ -192,6 +194,8 @@ impl SettingsPage {
             privacy: form.privacy,
             retention_on: form.retention_enabled,
             check_updates: form.check_for_updates,
+            collect_while_closed: config.loaded.as_ref().is_ok_and(|c| c.collect_while_closed),
+            autostart_pending: false,
             errors: Vec::new(),
         };
         set(&general.interval, &form.sync_interval, window, cx);
@@ -657,6 +661,7 @@ impl SettingsPage {
     }
 
     fn set_autostart(&mut self, enable: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.general.autostart_pending = true;
         self.info("Waiting for the system to answer…", cx);
         self._side = cx.spawn_in(window, async move |this, cx| {
             let result = crate::background::request_autostart(enable).await;
@@ -664,6 +669,7 @@ impl SettingsPage {
                 Ok(true) if enable => Some(crate::background::spawn_daemon().await),
                 _ => None,
             };
+            let answer = result.as_ref().ok().copied();
             this.update(cx, |this, cx| match result {
                 Ok(true) if enable => match started {
                     Some(Ok(Started::Running | Started::AlreadyRunning)) => this.info(
@@ -698,7 +704,30 @@ impl SettingsPage {
                 ),
             })
             .ok();
+            this.update(cx, |this, cx| {
+                this.general.autostart_pending = false;
+                if let Some(on) = answer {
+                    this.remember_autostart(on, cx);
+                }
+                cx.notify();
+            })
+            .ok();
         });
+    }
+
+    fn remember_autostart(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.general.collect_while_closed = on;
+        let Some(path) = self.config.path.clone() else {
+            return;
+        };
+        let saved = CollectorConfig::load(&path).and_then(|mut cfg| {
+            cfg.collect_while_closed = on;
+            cfg.save(&path).map(|()| cfg)
+        });
+        match saved {
+            Ok(cfg) => self.config.loaded = Ok(cfg),
+            Err(e) => self.error(format!("Could not save the setting: {e}"), cx),
+        }
     }
 
     fn export(&mut self, format: Format, cx: &mut Context<Self>) {

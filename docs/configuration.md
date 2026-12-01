@@ -9,6 +9,7 @@ sync_interval_minutes = 60       # app scheduler and long-running daemon
 # data_dir = "/path/to/data"     # default: $XDG_DATA_HOME/tokenburntrack
 # raw_json_retention_days = 30   # drop the stored raw usage JSON of events older than N days
 check_for_updates = true         # app asks GitHub for the latest release at startup
+collect_while_closed = false     # Flatpak: last answer of the background portal, set by the app
 
 [[generic_jsonl]]
 id = "llm_proxy"
