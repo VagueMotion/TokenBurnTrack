@@ -6,7 +6,8 @@ pub mod discover;
     feature = "antigravity",
     feature = "zed",
     feature = "goose",
-    feature = "openclaw"
+    feature = "openclaw",
+    feature = "hermes_agent"
 ))]
 mod sqlite;
 
@@ -43,7 +44,8 @@ pub use cursor::CursorAdapter;
     feature = "grok_build",
     feature = "antigravity",
     feature = "zed",
-    feature = "goose"
+    feature = "goose",
+    feature = "hermes_agent"
 ))]
 mod models;
 
@@ -91,6 +93,12 @@ pub mod openclaw;
 
 #[cfg(feature = "openclaw")]
 pub use openclaw::OpenClawAdapter;
+
+#[cfg(feature = "hermes_agent")]
+pub mod hermes_agent;
+
+#[cfg(feature = "hermes_agent")]
+pub use hermes_agent::HermesAgentAdapter;
 
 #[cfg(feature = "gemini_cli")]
 pub mod gemini_cli;

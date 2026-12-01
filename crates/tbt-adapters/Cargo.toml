@@ -19,6 +19,7 @@ default = [
     "goose",
     "deepseek_harness",
     "openclaw",
+    "hermes_agent",
     "gemini_cli",
     "grok_build",
     "pi",
@@ -35,6 +36,7 @@ zed = ["dep:rusqlite", "dep:ruzstd"]
 goose = ["dep:rusqlite"]
 deepseek_harness = ["dep:ruzstd"]
 openclaw = ["dep:rusqlite", "dep:ruzstd"]
+hermes_agent = ["dep:rusqlite"]
 gemini_cli = []
 grok_build = []
 pi = []
