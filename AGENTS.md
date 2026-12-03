@@ -104,8 +104,6 @@ prices, cursors or sessions. The most important rules:
   creates the release. Don't tag by hand.
 - After the release workflow succeeds, point the README download buttons at the new
   version's files (`releases/download/vX.Y.Z/…-X.Y.Z-…`) in a PR to `master`.
-- After a PR is merged, delete its branch on the remote and locally, remove any worktree
-  made for it, and switch back to an up-to-date `master`.
 - One change per PR. No drive-by refactors, mass reformatting or renaming.
 - Commit messages in the imperative mood: `Fix cost rounding for cached tokens`.
 - PR titles start with a type prefix: `fix:`, `feat:`, `perf:`, `docs:`, `refactor:`,

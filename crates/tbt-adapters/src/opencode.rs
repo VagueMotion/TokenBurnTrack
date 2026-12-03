@@ -57,6 +57,33 @@ const KNOWN_MIGRATIONS: &[&str] = &[
     "20260622142730_simplify_session_context_epoch",
     "20260622170816_reset_v2_session_state",
     "20260622202450_simplify_session_input",
+    "20260804233008_loose_psylocke",
+    "20260805200742_import_legacy_credentials",
+    "20260808023530_workspace_domain",
+    "20260811161259_execution_claim_attempts",
+    "20260812181746_session_inbox",
+    "20260812213948_worktree",
+    "20260819222447_session_viewed_state",
+    "20260823191254_nullable_workspace_binding",
+    "20260910120000_clear_v1_session_permission",
+    "20260923013825_project_time_active",
+    "20261007190000_azure_cli_external_credential",
+    "20261010180456_project_time_archived",
+    "20261024002554_session_allowance",
+    "20261024175301_drop_session_allowance",
+    "20261025123711_blob",
+    "20261025154125_drop_session_pending",
+    "20261026223005_schedule",
+    "20261029002625_session_part",
+    "20261029073502_session_time_busy",
+    "20261029165540_schedule_checks",
+    "20261030054400_job",
+    "20261116043204_automation",
+    "20261116181958_automation_event_position",
+    "20261116213417_automation_active_index",
+    "20261119211416_machine",
+    "20261120004954_machine-key",
+    "20261123115523_space",
 ];
 
 #[derive(Debug, Clone, Copy)]
@@ -201,9 +228,7 @@ impl OpenCodeAdapter {
         let tx = conn.unchecked_transaction()?;
         let mut reader = Reader::new(src, &tx, state, now_ms, self.stale_after);
         reader.check_schema()?;
-        reader.read_sessions()?;
-        reader.read_messages()?;
-        reader.read_parts()?;
+        reader.read_all()?;
         let out = reader.finish();
         tx.rollback()?;
         Ok(out)
@@ -220,6 +245,16 @@ struct State {
     #[serde(skip_serializing_if = "Option::is_none")]
     schema: Option<String>,
     schema_checked: bool,
+    sessions: Watermark,
+    messages: Watermark,
+    parts: Watermark,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    v2: Option<Marks>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+struct Marks {
     sessions: Watermark,
     messages: Watermark,
     parts: Watermark,
@@ -283,6 +318,44 @@ impl Scan {
 
 const AFTER_MARK: &str = "time_updated > ?1 OR (time_updated = ?1 AND id > ?2)";
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Tables {
+    V1,
+    V2,
+}
+
+impl Tables {
+    fn sessions(self) -> &'static str {
+        match self {
+            Tables::V1 => "session",
+            Tables::V2 => "session_v2",
+        }
+    }
+
+    fn messages(self) -> &'static str {
+        match self {
+            Tables::V1 => {
+                "SELECT id, session_id, time_created, time_updated, data, NULL AS type FROM message"
+            }
+            Tables::V2 => {
+                "SELECT id, session_id, time_created, time_updated, data, type FROM session_message \
+                 WHERE type IN ('assistant', 'user') \
+                 AND NOT EXISTS (SELECT 1 FROM message WHERE message.id = session_message.id)"
+            }
+        }
+    }
+
+    fn parts(self) -> &'static str {
+        match self {
+            Tables::V1 => "SELECT id, message_id, time_created, time_updated, data FROM part",
+            Tables::V2 => {
+                "SELECT message_id || '/' || ordinal AS id, message_id, time_created, \
+                 time_updated, data FROM session_part"
+            }
+        }
+    }
+}
+
 struct SessionRow {
     id: String,
     parent_id: Option<String>,
@@ -320,6 +393,28 @@ impl SessionRow {
     }
 }
 
+struct MessageRow {
+    id: String,
+    session_id: String,
+    time_created: i64,
+    time_updated: i64,
+    data: String,
+    role: Option<String>,
+}
+
+impl MessageRow {
+    fn from_row(row: &Row<'_>) -> rusqlite::Result<MessageRow> {
+        Ok(MessageRow {
+            id: row.get(0)?,
+            session_id: row.get(1)?,
+            time_created: row.get(2)?,
+            time_updated: row.get(3)?,
+            data: row.get(4)?,
+            role: row.get(5)?,
+        })
+    }
+}
+
 #[derive(Debug, Clone)]
 struct MessageInfo {
     session_id: String,
@@ -336,6 +431,8 @@ struct MessageData {
     provider_id: Option<String>,
     #[serde(rename = "modelID")]
     model_id: Option<String>,
+    model: Option<Value>,
+    text: Option<String>,
     cost: Option<f64>,
     tokens: Option<Value>,
     time: MessageTime,
@@ -391,6 +488,7 @@ struct Reader<'a> {
     state: State,
     now_ms: i64,
     stale_after_ms: i64,
+    has_v2: bool,
     session_order: Vec<String>,
     session_rows: HashMap<String, Option<SessionRow>>,
     message_info: HashMap<String, Option<MessageInfo>>,
@@ -413,6 +511,7 @@ impl<'a> Reader<'a> {
             state,
             now_ms,
             stale_after_ms: i64::try_from(stale_after.as_millis()).unwrap_or(i64::MAX),
+            has_v2: false,
             session_order: Vec::new(),
             session_rows: HashMap::new(),
             message_info: HashMap::new(),
@@ -445,21 +544,41 @@ impl<'a> Reader<'a> {
         Ok(())
     }
 
-    fn read_sessions(&mut self) -> rusqlite::Result<()> {
-        let mark = self.state.sessions.clone();
+    fn read_all(&mut self) -> rusqlite::Result<()> {
+        self.has_v2 = table_exists(self.conn, "session_v2")?
+            && table_exists(self.conn, "session_message")?
+            && table_exists(self.conn, "session_part")?;
+        self.state.sessions = self.read_sessions(Tables::V1, &self.state.sessions.clone())?;
+        self.state.messages = self.read_messages(Tables::V1, &self.state.messages.clone())?;
+        self.state.parts = self.read_parts(Tables::V1, &self.state.parts.clone())?;
+        if self.has_v2 {
+            let marks = self.state.v2.clone().unwrap_or_default();
+            let sessions = self.read_sessions(Tables::V2, &marks.sessions)?;
+            let messages = self.read_messages(Tables::V2, &marks.messages)?;
+            let parts = self.read_parts(Tables::V2, &marks.parts)?;
+            self.state.v2 = Some(Marks {
+                sessions,
+                messages,
+                parts,
+            });
+        }
+        Ok(())
+    }
+
+    fn read_sessions(&mut self, tables: Tables, mark: &Watermark) -> rusqlite::Result<Watermark> {
         let mut stmt = self.conn.prepare(&format!(
-            "SELECT {} FROM session WHERE {AFTER_MARK} ORDER BY time_updated, id",
-            SessionRow::COLUMNS
+            "SELECT {} FROM {} WHERE {AFTER_MARK} ORDER BY time_updated, id",
+            SessionRow::COLUMNS,
+            tables.sessions()
         ))?;
         let mut rows = stmt.query(params![mark.time_updated, mark.id])?;
-        let mut scan = Scan::new(&mark);
+        let mut scan = Scan::new(mark);
         while let Some(row) = rows.next()? {
             let session = SessionRow::from_row(row)?;
             scan.record(&session.id, session.time_updated, Step::Done);
             self.add_session(session);
         }
-        self.state.sessions = scan.finish();
-        Ok(())
+        Ok(scan.finish())
     }
 
     fn add_session(&mut self, session: SessionRow) {
@@ -471,14 +590,10 @@ impl<'a> Reader<'a> {
 
     fn reference_session(&mut self, id: &str) -> rusqlite::Result<Option<&SessionRow>> {
         if !self.session_rows.contains_key(id) {
-            let row = self
-                .conn
-                .query_row(
-                    &format!("SELECT {} FROM session WHERE id = ?1", SessionRow::COLUMNS),
-                    [id],
-                    SessionRow::from_row,
-                )
-                .optional()?;
+            let mut row = self.lookup_session(Tables::V1, id)?;
+            if row.is_none() && self.has_v2 {
+                row = self.lookup_session(Tables::V2, id)?;
+            }
             self.session_rows.insert(id.to_owned(), row);
         }
         if self.session_rows[id].is_some() && !self.session_order.iter().any(|s| s == id) {
@@ -487,46 +602,55 @@ impl<'a> Reader<'a> {
         Ok(self.session_rows[id].as_ref())
     }
 
-    fn read_messages(&mut self) -> rusqlite::Result<()> {
-        let mark = self.state.messages.clone();
-        let mut stmt = self.conn.prepare(&format!(
-            "SELECT id, session_id, time_created, time_updated, data FROM message \
-             WHERE {AFTER_MARK} ORDER BY time_updated, id"
-        ))?;
-        let mut rows = stmt.query(params![mark.time_updated, mark.id])?;
-        let mut scan = Scan::new(&mark);
-        while let Some(row) = rows.next()? {
-            let id: String = row.get(0)?;
-            let session_id: String = row.get(1)?;
-            let time_created: i64 = row.get(2)?;
-            let time_updated: i64 = row.get(3)?;
-            let data: String = row.get(4)?;
-            let seen = scan.seen(&id, time_updated);
-            let info = self.message(&id, &session_id, time_created, time_updated, &data, !seen)?;
-            let step = if info.ready { Step::Done } else { Step::Held };
-            self.message_info.insert(id.clone(), Some(info));
-            scan.record(&id, time_updated, step);
-        }
-        self.state.messages = scan.finish();
-        Ok(())
+    fn lookup_session(&self, tables: Tables, id: &str) -> rusqlite::Result<Option<SessionRow>> {
+        self.conn
+            .query_row(
+                &format!(
+                    "SELECT {} FROM {} WHERE id = ?1",
+                    SessionRow::COLUMNS,
+                    tables.sessions()
+                ),
+                [id],
+                SessionRow::from_row,
+            )
+            .optional()
     }
 
-    fn message(
-        &mut self,
-        id: &str,
-        session_id: &str,
-        time_created: i64,
-        time_updated: i64,
-        data: &str,
-        emit: bool,
-    ) -> rusqlite::Result<MessageInfo> {
+    fn read_messages(&mut self, tables: Tables, mark: &Watermark) -> rusqlite::Result<Watermark> {
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT * FROM ({}) WHERE {AFTER_MARK} ORDER BY time_updated, id",
+            tables.messages()
+        ))?;
+        let mut rows = stmt.query(params![mark.time_updated, mark.id])?;
+        let mut scan = Scan::new(mark);
+        while let Some(row) = rows.next()? {
+            let row = MessageRow::from_row(row)?;
+            let seen = scan.seen(&row.id, row.time_updated);
+            let info = self.message(&row, !seen)?;
+            let step = if info.ready { Step::Done } else { Step::Held };
+            self.message_info.insert(row.id.clone(), Some(info));
+            scan.record(&row.id, row.time_updated, step);
+        }
+        Ok(scan.finish())
+    }
+
+    fn message(&mut self, row: &MessageRow, emit: bool) -> rusqlite::Result<MessageInfo> {
+        let MessageRow {
+            id,
+            session_id,
+            time_created,
+            time_updated,
+            data,
+            role,
+        } = row;
+        let (time_created, time_updated) = (*time_created, *time_updated);
         let mut info = MessageInfo {
             session_id: session_id.to_owned(),
             role: None,
             ready: true,
             event_key: None,
         };
-        let parsed: MessageData = match serde_json::from_str(data) {
+        let mut parsed: MessageData = match serde_json::from_str(data) {
             Ok(d) => d,
             Err(e) => {
                 if emit {
@@ -535,11 +659,17 @@ impl<'a> Reader<'a> {
                 return Ok(info);
             }
         };
+        if let Some(role) = role {
+            parsed.role = Some(role.clone());
+        }
         info.role = match parsed.role.as_deref() {
             Some("user") => Some(MessageRole::User),
             Some("assistant") => Some(MessageRole::Assistant),
             _ => None,
         };
+        if info.role == Some(MessageRole::User) && emit {
+            self.inline_user_text(id, session_id, &parsed, time_created)?;
+        }
         if info.role != Some(MessageRole::Assistant) {
             return Ok(info);
         }
@@ -575,13 +705,25 @@ impl<'a> Reader<'a> {
             ));
         }
 
-        let Some(model) = parsed.model_id.filter(|m| !m.is_empty()) else {
+        let model_ref = |field: &str| {
+            parsed
+                .model
+                .as_ref()
+                .and_then(Value::as_object)
+                .and_then(|m| str_field(m, field))
+                .map(str::to_owned)
+        };
+        let model_id = parsed.model_id.clone().or_else(|| model_ref("id"));
+        let provider_id = parsed
+            .provider_id
+            .clone()
+            .or_else(|| model_ref("providerID"));
+        let Some(model) = model_id.filter(|m| !m.is_empty()) else {
             self.warn(format!("message {id} has tokens but no `modelID`"));
             info.event_key = None;
             return Ok(info);
         };
-        let provider = parsed
-            .provider_id
+        let provider = provider_id
             .as_deref()
             .filter(|p| !p.is_empty())
             .map_or_else(|| "unknown".to_owned(), map_provider);
@@ -630,39 +772,64 @@ impl<'a> Reader<'a> {
         if let Some(info) = self.message_info.get(id) {
             return Ok(info.clone());
         }
-        let row = self
-            .conn
-            .query_row(
-                "SELECT session_id, time_created, time_updated, data FROM message WHERE id = ?1",
-                [id],
-                |r| {
-                    Ok((
-                        r.get::<_, String>(0)?,
-                        r.get::<_, i64>(1)?,
-                        r.get::<_, i64>(2)?,
-                        r.get::<_, String>(3)?,
-                    ))
-                },
-            )
-            .optional()?;
+        let mut row = self.lookup_message(Tables::V1, id)?;
+        if row.is_none() && self.has_v2 {
+            row = self.lookup_message(Tables::V2, id)?;
+        }
         let info = match row {
-            Some((session_id, created, updated, data)) => {
-                Some(self.message(id, &session_id, created, updated, &data, false)?)
-            }
+            Some(row) => Some(self.message(&row, false)?),
             None => None,
         };
         self.message_info.insert(id.to_owned(), info.clone());
         Ok(info)
     }
 
-    fn read_parts(&mut self) -> rusqlite::Result<()> {
-        let mark = self.state.parts.clone();
+    fn lookup_message(&self, tables: Tables, id: &str) -> rusqlite::Result<Option<MessageRow>> {
+        self.conn
+            .query_row(
+                &format!("SELECT * FROM ({}) WHERE id = ?1", tables.messages()),
+                [id],
+                MessageRow::from_row,
+            )
+            .optional()
+    }
+
+    fn inline_user_text(
+        &mut self,
+        id: &str,
+        session_id: &str,
+        parsed: &MessageData,
+        time_created: i64,
+    ) -> rusqlite::Result<()> {
+        let Some(preview) = parsed.text.as_deref().and_then(non_empty_preview) else {
+            return Ok(());
+        };
+        let ts_ms = parsed.time.created.unwrap_or(time_created);
+        let Ok(ts) = Timestamp::from_millisecond(ts_ms) else {
+            self.warn(format!("message {id}: invalid timestamp {ts_ms}"));
+            return Ok(());
+        };
+        self.reference_session(session_id)?;
+        self.messages.push(MessageRecord {
+            session_ext_id: session_id.to_owned(),
+            key: id.to_owned(),
+            ts,
+            role: MessageRole::User,
+            kind: Some(MessageKind::Text),
+            tool_name: None,
+            preview: Some(preview),
+            event_dedup_key: None,
+        });
+        Ok(())
+    }
+
+    fn read_parts(&mut self, tables: Tables, mark: &Watermark) -> rusqlite::Result<Watermark> {
         let mut stmt = self.conn.prepare(&format!(
-            "SELECT id, message_id, time_created, time_updated, data FROM part \
-             WHERE {AFTER_MARK} ORDER BY time_updated, id"
+            "SELECT * FROM ({}) WHERE {AFTER_MARK} ORDER BY time_updated, id",
+            tables.parts()
         ))?;
         let mut rows = stmt.query(params![mark.time_updated, mark.id])?;
-        let mut scan = Scan::new(&mark);
+        let mut scan = Scan::new(mark);
         while let Some(row) = rows.next()? {
             let id: String = row.get(0)?;
             let message_id: String = row.get(1)?;
@@ -684,8 +851,7 @@ impl<'a> Reader<'a> {
             self.part(&id, &parent, time_created, &data)?;
             scan.record(&id, time_updated, Step::Done);
         }
-        self.state.parts = scan.finish();
-        Ok(())
+        Ok(scan.finish())
     }
 
     fn part(
@@ -719,7 +885,11 @@ impl<'a> Reader<'a> {
                     .and_then(|s| s.get("input"))
                     .filter(|v| !v.is_null())
                     .map(Value::to_string);
-                (MessageKind::ToolUse, text("tool"), input)
+                (
+                    MessageKind::ToolUse,
+                    text("tool").or_else(|| text("name")),
+                    input,
+                )
             }
             _ => return Ok(()),
         };
