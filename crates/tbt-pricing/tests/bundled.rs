@@ -16,6 +16,7 @@ const KNOWN_UNPRICED: &[(&str, &str)] = &[
     ("opencode", "beam-free"),
     ("opencode", "deepseek-v4-flash-free"),
     ("ollama", "qwen3.5:9b"),
+    ("ollama-local", "bonsai-2.5:27b"),
 ];
 
 fn bundled() -> Vec<ModelPrice> {
