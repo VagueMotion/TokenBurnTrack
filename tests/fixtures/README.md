@@ -189,6 +189,33 @@ Format notes:
 - No legacy per-message JSON on this machine: `storage/` holds only
   `session_diff/*.json` and a `migration` marker.
 
+## OpenCode 2.x (`opencode/2.4.3/opencode.db`)
+
+SQLite copy harvested 2026-12-03 from OpenCode 2.4.3, trimmed to 3 sessions,
+credentials, `kv` and instruction blobs emptied, VACUUMed (page size 1024), 233 KB.
+Latest migration `20261123115523_space`.
+
+| Session (`version`) | Scenario |
+|---|---|
+| `ses_dce28865affe…` (`1.19.6`) | written before the upgrade: in `session`/`message`/`part` and mirrored in `session_v2`/`session_message` with the same ids |
+| `ses_dce25f5a4ffe…` (`2.4.3`) | only in the v2 tables: 9 assistant messages, tool and reasoning parts |
+| `ses_dc2aaa1e3ffe…` (`2.4.3`) | only in the v2 tables: 18 assistant messages, 5 user prompts across both v2 sessions |
+
+Format notes:
+
+- From 2.x new sessions are written only to `session_v2`, `session_message` and
+  `session_part`; the old tables stop growing. Messages written before the upgrade
+  are copied into `session_message` with their old id.
+- `session_message.type`: `assistant`, `user`, `system`, `idle`. Assistant `data`:
+  `model{id, providerID, variant}`, `tokens` (same shape as 1.x), `cost`,
+  `time{created, completed}`, `finish`, optional `error{type, message}`, `content`
+  (inline parts for copied messages, empty for new ones). User `data.text` holds the
+  prompt.
+- `session_part` has no id: key is `(message_id, ordinal)`. `data.type` is `text`,
+  `reasoning` or `tool`; tools have `name` instead of `tool`.
+- `session_v2` token counters are higher than the sum of its messages (usage not
+  stored as a message), so they can't be used as a check.
+
 ## Gemini CLI (`gemini_cli/`)
 
 Synthetic, built from upstream source. See `gemini_cli/README.md`.

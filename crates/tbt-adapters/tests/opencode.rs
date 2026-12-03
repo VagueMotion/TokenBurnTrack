@@ -532,3 +532,184 @@ fn missing_database_is_an_error() {
     assert!(adapter().read(&src(&path), &Cursor::empty()).is_err());
     assert!(!path.exists());
 }
+
+const V2_DB: &str = "opencode/2.4.3/opencode.db";
+const V2_SESSION: &str = "ses_dce25f5a4ffeny0Y51ZxiV1qAC";
+const V2_MESSAGE: &str = "msg_231da0a8f001IiecqcBMaGiMty";
+const V2_FIXTURE_EVENTS: usize = 30;
+const V2_ONLY_EVENTS: usize = 27;
+
+fn v1_cursor(cursor: &Cursor) -> Cursor {
+    let mut json = cursor.as_json().clone();
+    json.as_object_mut().unwrap().remove("v2").unwrap();
+    Cursor::from_json(json)
+}
+
+fn insert_v2_assistant(conn: &Connection, session: &str, id: &str, ts: i64) {
+    let data = serde_json::json!({
+        "agent": "build", "model": {"id": "claude-sonnet-4-5", "providerID": "anthropic"},
+        "content": [], "finish": "stop", "cost": 0.0123,
+        "tokens": {"input": 100, "output": 10, "reasoning": 1, "cache": {"write": 200, "read": 800}},
+        "time": {"created": ts, "completed": ts + 5},
+    });
+    conn.execute(
+        "INSERT INTO session_message (id, session_id, type, seq, time_created, time_updated, data) \
+         VALUES (?1, ?2, 'assistant', 1000000, ?3, ?4, ?5)",
+        params![id, session, ts, ts + 5, data.to_string()],
+    )
+    .unwrap();
+    let part = serde_json::json!({"type": "tool", "id": "call_1", "name": "shell",
+                                  "state": {"status": "completed", "input": {"command": "ls"}}});
+    conn.execute(
+        "INSERT INTO session_part (message_id, session_id, ordinal, type, call_id, time_created, \
+         time_updated, data) VALUES (?1, ?2, 0, 'tool', 'call_1', ?3, ?3, ?4)",
+        params![id, session, ts + 1, part.to_string()],
+    )
+    .unwrap();
+}
+
+#[test]
+fn golden_fixture_v2() {
+    let batch = read_file(&adapter(), &fixture(V2_DB));
+    assert_unique_dedup_keys(&batch);
+    insta::assert_yaml_snapshot!("fixture_v2", Projection::of(&batch));
+
+    assert!(batch.warnings.is_empty(), "{:?}", batch.warnings);
+    assert_eq!(batch.events.len(), V2_FIXTURE_EVENTS);
+    assert_eq!(batch.sessions.len(), 3);
+
+    let e = batch
+        .events
+        .iter()
+        .find(|e| e.dedup_key == V2_MESSAGE)
+        .unwrap();
+    assert_eq!(
+        (
+            e.provider.as_str(),
+            e.model.as_str(),
+            e.session_ext_id.as_str()
+        ),
+        ("ollama-local", "bonsai-2.5:27b", V2_SESSION)
+    );
+    assert_eq!(
+        (e.input_tokens, e.output_tokens, e.cache_read_tokens),
+        (12139, 62, 0)
+    );
+    assert_eq!(e.ts.as_millisecond(), 1796132724192);
+    assert_eq!(
+        e.project_path.as_deref(),
+        Some("/mnt/bold-juniper-8a/projects/misty-cedar-64")
+    );
+
+    let tool = batch
+        .messages
+        .iter()
+        .find(|m| m.event_dedup_key.as_deref() == Some(V2_MESSAGE) && m.tool_name.is_some())
+        .unwrap();
+    assert_eq!(tool.tool_name.as_deref(), Some("shell"));
+    assert_eq!(tool.kind, Some(MessageKind::ToolUse));
+    assert!(tool.key.starts_with(&format!("{V2_MESSAGE}/")));
+
+    let v2_user = batch
+        .messages
+        .iter()
+        .filter(|m| m.role == MessageRole::User && m.key.starts_with("msg_2"))
+        .count();
+    assert_eq!(v2_user, 5);
+}
+
+#[test]
+fn v2_totals_match_session_message_tokens() {
+    let batch = read_file(&adapter(), &fixture(V2_DB));
+    let conn =
+        Connection::open_with_flags(fixture(V2_DB), rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .unwrap();
+    let mut stmt = conn
+        .prepare(
+            "SELECT session_id, sum(data ->> '$.tokens.input'), \
+             sum((data ->> '$.tokens.output') + (data ->> '$.tokens.reasoning')), \
+             sum(data ->> '$.tokens.reasoning'), sum(data ->> '$.tokens.cache.read'), \
+             sum(data ->> '$.tokens.cache.write') \
+             FROM session_message WHERE type = 'assistant' GROUP BY session_id",
+        )
+        .unwrap();
+    let rows = stmt
+        .query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                [1, 2, 3, 4, 5].map(|i| r.get::<_, i64>(i).unwrap() as u64),
+            ))
+        })
+        .unwrap();
+    for row in rows {
+        let (session, expected) = row.unwrap();
+        let mut got = [0u64; 5];
+        for e in batch.events.iter().filter(|e| e.session_ext_id == session) {
+            got[0] += e.input_tokens;
+            got[1] += e.output_tokens;
+            got[2] += e.reasoning_tokens;
+            got[3] += e.cache_read_tokens;
+            got[4] += e.cache_write_5m_tokens;
+        }
+        assert_eq!(got, expected, "{session}");
+    }
+}
+
+#[test]
+fn v1_cursor_picks_up_messages_only_in_v2_tables() {
+    let a = adapter();
+    let path = fixture(V2_DB);
+    let first = read(&a, &path, &Cursor::empty());
+    let next = read(&a, &path, &v1_cursor(&first.next_cursor));
+    assert!(next.warnings.is_empty(), "{:?}", next.warnings);
+    assert_eq!(next.events.len(), V2_ONLY_EVENTS);
+    assert!(next.events.iter().all(|e| e.dedup_key.starts_with("msg_2")));
+    let again = read(&a, &path, &next.next_cursor);
+    assert!(again.is_empty(), "{again:?}");
+}
+
+#[test]
+fn v2_reread_from_cursor_yields_nothing_new() {
+    let a = adapter();
+    let path = fixture(V2_DB);
+    let first = read(&a, &path, &Cursor::empty());
+    let again = read(&a, &path, &first.next_cursor);
+    assert!(again.is_empty(), "{again:?}");
+    assert_eq!(again.next_cursor, first.next_cursor);
+}
+
+#[test]
+fn new_v2_message_and_part_are_read_alone() {
+    let (_dir, path) = copy_to_temp(&fixture(V2_DB));
+    let a = adapter();
+    let first = read(&a, &path, &Cursor::empty());
+
+    let ts = now_ms();
+    insert_v2_assistant(&writer(&path), V2_SESSION, "msg_v2_new", ts);
+    let next = read(&a, &path, &first.next_cursor);
+    assert!(next.warnings.is_empty(), "{:?}", next.warnings);
+    assert_eq!(keys(&next), ["msg_v2_new"]);
+    let e = &next.events[0];
+    assert_eq!(
+        (e.provider.as_str(), e.model.as_str()),
+        ("anthropic", "claude-sonnet-4-5")
+    );
+    assert_eq!(
+        (
+            e.input_tokens,
+            e.output_tokens,
+            e.cache_write_5m_tokens,
+            e.cache_read_tokens
+        ),
+        (100, 11, 200, 800)
+    );
+    assert_eq!(e.reported_cost, Some("0.0123".parse().unwrap()));
+    let msg_keys: Vec<_> = next.messages.iter().map(|m| m.key.as_str()).collect();
+    assert_eq!(msg_keys, ["msg_v2_new/0"]);
+    assert_eq!(
+        next.messages[0].event_dedup_key.as_deref(),
+        Some("msg_v2_new")
+    );
+
+    assert!(read(&a, &path, &next.next_cursor).is_empty());
+}
