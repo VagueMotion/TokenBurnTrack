@@ -1,9 +1,10 @@
+use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 use gpui::{
     AnyElement, App, Context, Entity, Hsla, IntoElement, ParentElement, Render, SharedString,
-    Styled, Subscription, Task, Window, div, hsla, px, relative,
+    Styled, Subscription, Task, Window, div, hsla, prelude::*, px, relative,
 };
 use gpui_component::{ActiveTheme, h_flex, v_flex};
 use tbt_core::Micros;
@@ -132,6 +133,77 @@ fn colors(order: &[String]) -> HashMap<String, Hsla> {
         .collect()
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SortKey {
+    Model,
+    Provider,
+    Calls,
+    Input,
+    Output,
+    CacheWrite,
+    CacheRead,
+    Cost,
+    Rate,
+    PromptRate,
+    OutputRate,
+    Savings,
+}
+
+const COLUMNS: [(SortKey, Col); 12] = [
+    (SortKey::Model, Col::flex("Model")),
+    (SortKey::Provider, Col::fixed("Provider", 80.0)),
+    (SortKey::Calls, Col::num("Calls", 56.0)),
+    (SortKey::Input, Col::num("Input", 62.0)),
+    (SortKey::Output, Col::num("Output", 62.0)),
+    (SortKey::CacheWrite, Col::num("Cache write", 88.0)),
+    (SortKey::CacheRead, Col::num("Cache read", 84.0)),
+    (SortKey::Cost, Col::num("Cost", 130.0)),
+    (SortKey::Rate, Col::num("$/Mtok", 64.0)),
+    (SortKey::PromptRate, Col::num("$/M prompt", 86.0)),
+    (SortKey::OutputRate, Col::num("$/M output", 86.0)),
+    (SortKey::Savings, Col::num("Cache savings", 104.0)),
+];
+
+pub fn default_desc(key: SortKey) -> bool {
+    !matches!(key, SortKey::Model | SortKey::Provider)
+}
+
+fn cmp_rate(a: Option<f64>, b: Option<f64>, desc: bool) -> Ordering {
+    match (a, b) {
+        (Some(a), Some(b)) => {
+            let o = a.total_cmp(&b);
+            if desc { o.reverse() } else { o }
+        }
+        (Some(_), None) => Ordering::Less,
+        (None, Some(_)) => Ordering::Greater,
+        (None, None) => Ordering::Equal,
+    }
+}
+
+pub fn sorted_indices(rows: &[ModelRow], key: SortKey, desc: bool) -> Vec<usize> {
+    let mut indices: Vec<usize> = (0..rows.len()).collect();
+    indices.sort_by(|&a, &b| {
+        let (ra, rb) = (&rows[a], &rows[b]);
+        let (ma, mb) = (&ra.stats, &rb.stats);
+        let o = match key {
+            SortKey::Model => ma.model.to_lowercase().cmp(&mb.model.to_lowercase()),
+            SortKey::Provider => ma.provider.cmp(&mb.provider),
+            SortKey::Calls => ma.events.cmp(&mb.events),
+            SortKey::Input => ma.tokens.input.cmp(&mb.tokens.input),
+            SortKey::Output => ma.tokens.output.cmp(&mb.tokens.output),
+            SortKey::CacheWrite => ma.tokens.cache_write.cmp(&mb.tokens.cache_write),
+            SortKey::CacheRead => ma.tokens.cache_read.cmp(&mb.tokens.cache_read),
+            SortKey::Cost => ma.cost.cmp(&mb.cost),
+            SortKey::Savings => ma.cache_savings.cmp(&mb.cache_savings),
+            SortKey::Rate => return cmp_rate(ra.rates.total, rb.rates.total, desc),
+            SortKey::PromptRate => return cmp_rate(ra.rates.prompt, rb.rates.prompt, desc),
+            SortKey::OutputRate => return cmp_rate(ra.rates.output, rb.rates.output, desc),
+        };
+        if desc { o.reverse() } else { o }
+    });
+    indices
+}
+
 pub struct ModelRow {
     pub stats: ModelStats,
     pub color: Hsla,
@@ -232,6 +304,8 @@ pub struct ModelsPage {
     data: Arc<dyn DataSource>,
     state: Loadable<Arc<ModelsData>>,
     hovers: Hovers,
+    sort: SortKey,
+    desc: bool,
     _load: Task<()>,
     _subscription: Subscription,
 }
@@ -256,6 +330,8 @@ impl ModelsPage {
             data,
             state: Loadable::Loading,
             hovers: Hovers::default(),
+            sort: SortKey::Cost,
+            desc: true,
             _load: Task::ready(()),
             _subscription: subscription,
         };
@@ -273,31 +349,51 @@ impl ModelsPage {
         );
     }
 
-    fn render_table(&self, d: &ModelsData, cx: &App) -> AnyElement {
+    fn sort_by(&mut self, key: SortKey, cx: &mut Context<Self>) {
+        if self.sort == key {
+            self.desc = !self.desc;
+        } else {
+            self.sort = key;
+            self.desc = default_desc(key);
+        }
+        cx.notify();
+    }
+
+    fn render_table(&self, d: &ModelsData, cx: &Context<Self>) -> AnyElement {
         let t = cx.theme();
         let muted = t.muted_foreground;
-        let cols = [
-            Col::flex("Model"),
-            Col::fixed("Provider", 80.0),
-            Col::num("Calls", 56.0),
-            Col::num("Input", 62.0),
-            Col::num("Output", 62.0),
-            Col::num("Cache write", 76.0),
-            Col::num("Cache read", 72.0),
-            Col::num("Cost", 130.0),
-            Col::num("$/Mtok", 64.0),
-            Col::num("$/M prompt", 74.0),
-            Col::num("$/M output", 74.0),
-            Col::num("Cache savings", 92.0),
-        ];
-        let rows = d
-            .rows
+        let cols = COLUMNS.map(|(_, c)| c);
+        let header = COLUMNS
             .iter()
-            .map(|r| {
+            .enumerate()
+            .map(|(i, (key, col))| {
+                let key = *key;
+                let active = self.sort == key;
+                let arrow = match (active, self.desc) {
+                    (false, _) => "",
+                    (true, true) => " ▼",
+                    (true, false) => " ▲",
+                };
+                div()
+                    .id(("model-sort", i))
+                    .debug_selector(|| format!("model-sort-{}", col.title))
+                    .cursor_pointer()
+                    .when(active, |d| d.text_color(t.foreground))
+                    .hover(|s| s.text_color(t.foreground))
+                    .on_click(cx.listener(move |this, _, _, cx| this.sort_by(key, cx)))
+                    .child(format!("{}{arrow}", col.title))
+                    .into_any_element()
+            })
+            .collect();
+        let rows = sorted_indices(&d.rows, self.sort, self.desc)
+            .into_iter()
+            .map(|i| {
+                let r = &d.rows[i];
                 let m = &r.stats;
                 let cost = fmt_micros(m.cost);
                 vec![
                     h_flex()
+                        .debug_selector(|| format!("model-row-{}", m.model))
                         .gap_2()
                         .items_center()
                         .child(ui::swatch(r.color))
@@ -320,7 +416,7 @@ impl ModelsPage {
                 ]
             })
             .collect();
-        ui::table(&cols, rows, cx).into_any_element()
+        ui::table_with_header(&cols, header, rows, cx).into_any_element()
     }
 
     fn render_types(&self, d: &ModelsData, cx: &App) -> AnyElement {
@@ -360,7 +456,7 @@ impl ModelsPage {
             .into_any_element()
     }
 
-    fn render_ready(&self, d: &ModelsData, cx: &App) -> AnyElement {
+    fn render_ready(&self, d: &ModelsData, cx: &Context<Self>) -> AnyElement {
         let theme = ChartTheme::from_cx(cx);
         let muted = cx.theme().muted_foreground;
         let legend_of = |series: &[Series]| {
@@ -533,6 +629,35 @@ mod tests {
         ]);
         let names: Vec<&str> = ranked.iter().map(|m| m.model.as_str()).collect();
         assert_eq!(names, ["dear", "cheap", "big", "small"]);
+    }
+
+    #[test]
+    fn sorts_rows_by_column_with_unpriced_rates_last() {
+        let t = |input, output| TokenSums {
+            input,
+            output,
+            ..Default::default()
+        };
+        let rows: Vec<ModelRow> = [
+            stats("b", 30, t(1_000_000, 0), 0),
+            stats("A", 0, t(5_000_000, 0), 2),
+            stats("c", 10, t(100_000, 0), 0),
+        ]
+        .into_iter()
+        .map(|m| ModelRow {
+            color: other_color(),
+            rates: rates(&m),
+            stats: m,
+        })
+        .collect();
+        assert_eq!(sorted_indices(&rows, SortKey::Cost, true), [0, 2, 1]);
+        assert_eq!(sorted_indices(&rows, SortKey::Cost, false), [1, 2, 0]);
+        assert_eq!(sorted_indices(&rows, SortKey::Model, false), [1, 0, 2]);
+        assert_eq!(sorted_indices(&rows, SortKey::Input, true), [1, 0, 2]);
+        assert_eq!(sorted_indices(&rows, SortKey::Rate, true), [2, 0, 1]);
+        assert_eq!(sorted_indices(&rows, SortKey::Rate, false), [0, 2, 1]);
+        assert_eq!(sorted_indices(&rows, SortKey::OutputRate, true), [0, 1, 2]);
+        assert!(default_desc(SortKey::Cost) && !default_desc(SortKey::Model));
     }
 
     #[test]
