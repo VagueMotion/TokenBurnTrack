@@ -662,8 +662,7 @@ impl Workspace {
             return None;
         }
         let current = match self.page {
-            Page::Dashboard => self.dashboard.as_ref()?.read(cx).metric(),
-            Page::Projects => self.projects.as_ref()?.read(cx).metric(),
+            Page::Dashboard | Page::Projects => self.metric,
             _ => return None,
         };
         Some(
@@ -682,18 +681,11 @@ impl Workspace {
                     .selected(current == m)
                     .label(m.label())
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        match this.page {
-                            Page::Dashboard => {
-                                if let Some(d) = &this.dashboard {
-                                    d.update(cx, |d, cx| d.set_metric(m, cx));
-                                }
-                            }
-                            Page::Projects => {
-                                if let Some(p) = &this.projects {
-                                    p.update(cx, |p, cx| p.set_metric(m, cx));
-                                }
-                            }
-                            _ => {}
+                        if let Some(d) = &this.dashboard {
+                            d.update(cx, |d, cx| d.set_metric(m, cx));
+                        }
+                        if let Some(p) = &this.projects {
+                            p.update(cx, |p, cx| p.set_metric(m, cx));
                         }
                         this.remember_metric(m, cx);
                         cx.notify();
@@ -1122,5 +1114,57 @@ mod tests {
                 .map(|p| p.read(cx).metric())
         });
         assert_eq!(projects, Some(Metric::Cost));
+    }
+
+    #[gpui::test]
+    fn metric_toggle_is_shared_by_dashboard_and_projects(cx: &mut TestAppContext) {
+        cx.update(gpui_component::init);
+        let mut workspace = None;
+        let window = cx.update(|cx| {
+            cx.open_window(Default::default(), |window, cx| {
+                let data = Arc::new(MockData::new(7, data::now()));
+                let view = cx
+                    .new(|cx| Workspace::new(data, SyncSource::Mock, Page::Dashboard, window, cx));
+                workspace = Some(view.clone());
+                cx.new(|cx| gpui_component::Root::new(view, window, cx))
+            })
+            .unwrap()
+        });
+        let workspace = workspace.unwrap();
+        let mut cx = VisualTestContext::from_window(window.into(), cx);
+        let show = |page: Page, cx: &mut VisualTestContext| {
+            cx.update(|window, cx| {
+                workspace.update(cx, |w, cx| {
+                    w.page = page;
+                    cx.notify();
+                });
+                window.draw(cx).clear(cx);
+            });
+        };
+        let metrics = |cx: &mut VisualTestContext| {
+            cx.update(|_, cx| {
+                let w = workspace.read(cx);
+                (
+                    w.dashboard.as_ref().map(|d| d.read(cx).metric()),
+                    w.projects.as_ref().map(|p| p.read(cx).metric()),
+                )
+            })
+        };
+        show(Page::Dashboard, &mut cx);
+        show(Page::Projects, &mut cx);
+
+        let toggle = cx.debug_bounds("dashboard-metric").unwrap();
+        let tokens = point(toggle.right() - px(12.), toggle.center().y);
+        cx.simulate_click(tokens, Modifiers::default());
+        assert_eq!(
+            metrics(&mut cx),
+            (Some(Metric::Tokens), Some(Metric::Tokens))
+        );
+
+        show(Page::Dashboard, &mut cx);
+        let toggle = cx.debug_bounds("dashboard-metric").unwrap();
+        let cost = point(toggle.left() + px(12.), toggle.center().y);
+        cx.simulate_click(cost, Modifiers::default());
+        assert_eq!(metrics(&mut cx), (Some(Metric::Cost), Some(Metric::Cost)));
     }
 }
