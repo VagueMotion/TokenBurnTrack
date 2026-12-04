@@ -68,7 +68,7 @@ pub fn load(path: &Path) -> Option<WindowState> {
     serde_json::from_str(&text).ok()
 }
 
-pub fn save(path: &Path, state: &WindowState) -> std::io::Result<()> {
+pub fn save<T: Serialize>(path: &Path, state: &T) -> std::io::Result<()> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
