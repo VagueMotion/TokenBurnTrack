@@ -1,0 +1,57 @@
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+use crate::pages::dashboard::Metric;
+
+const FILE: &str = "ui_state.json";
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct UiState {
+    #[serde(default)]
+    pub metric: Metric,
+}
+
+pub fn path_for_db(db: &Path) -> Option<PathBuf> {
+    db.parent().map(|d| d.join(FILE))
+}
+
+pub fn load(path: &Path) -> UiState {
+    std::fs::read_to_string(path)
+        .ok()
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default()
+}
+
+pub fn save(path: &Path, state: &UiState) -> std::io::Result<()> {
+    crate::window_state::save(path, state)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn round_trips_through_a_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = path_for_db(&dir.path().join("tbt.sqlite")).unwrap();
+        let state = UiState {
+            metric: Metric::Tokens,
+        };
+        save(&path, &state).unwrap();
+        assert_eq!(load(&path), state);
+    }
+
+    #[test]
+    fn missing_or_corrupt_file_loads_the_default() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(FILE);
+        assert_eq!(load(&path), UiState::default());
+        std::fs::write(&path, "{nope").unwrap();
+        assert_eq!(load(&path), UiState::default());
+        std::fs::write(&path, r#"{"metric":"bogus"}"#).unwrap();
+        assert_eq!(load(&path), UiState::default());
+        std::fs::write(&path, "{}").unwrap();
+        assert_eq!(load(&path), UiState::default());
+    }
+}

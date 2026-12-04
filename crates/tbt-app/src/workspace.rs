@@ -27,7 +27,7 @@ use crate::pages::session_detail::SessionDetailPage;
 use crate::pages::sessions::SessionsPage;
 use crate::pages::settings::SettingsPage;
 use crate::palette::{harness_color, harness_label};
-use crate::window_state;
+use crate::{ui_state, window_state};
 
 const REPO_URL: &str = "https://github.com/VegueMotion/TokenBurnTrack";
 const TOP_HARNESSES: usize = 3;
@@ -52,6 +52,9 @@ pub struct Workspace {
     custom_open: bool,
     title_drag: bool,
     window_save: Option<gpui::Task<()>>,
+    metric: Metric,
+    ui_state_path: Option<std::path::PathBuf>,
+    ui_save: Option<gpui::Task<()>>,
 }
 
 #[derive(Clone, Copy)]
@@ -167,6 +170,22 @@ impl Workspace {
         .detach();
     }
 
+    fn restore_ui_state(&mut self, path: std::path::PathBuf) {
+        self.metric = ui_state::load(&path).metric;
+        self.ui_state_path = Some(path);
+    }
+
+    fn remember_metric(&mut self, metric: Metric, cx: &mut Context<Self>) {
+        self.metric = metric;
+        let Some(path) = self.ui_state_path.clone() else {
+            return;
+        };
+        let state = ui_state::UiState { metric };
+        self.ui_save = Some(cx.background_spawn(async move {
+            ui_state::save(&path, &state).ok();
+        }));
+    }
+
     pub fn with_shared(
         shared: Shared,
         start: Page,
@@ -228,6 +247,9 @@ impl Workspace {
             custom_open: false,
             title_drag: false,
             window_save: None,
+            metric: Metric::default(),
+            ui_state_path: None,
+            ui_save: None,
         }
     }
 
@@ -243,6 +265,7 @@ impl Workspace {
         let view: AnyView = match page {
             Page::Dashboard => {
                 let page = cx.new(|cx| DashboardPage::new(s, d, window, cx));
+                page.update(cx, |p, cx| p.set_metric(self.metric, cx));
                 self.dashboard = Some(page.clone());
                 page.into()
             }
@@ -250,6 +273,7 @@ impl Workspace {
             Page::Models => cx.new(|cx| ModelsPage::new(s, d, window, cx)).into(),
             Page::Projects => {
                 let page = cx.new(|cx| ProjectsPage::new(s, d, window, cx));
+                page.update(cx, |p, cx| p.set_metric(self.metric, cx));
                 self.projects = Some(page.clone());
                 page.into()
             }
@@ -671,6 +695,7 @@ impl Workspace {
                             }
                             _ => {}
                         }
+                        this.remember_metric(m, cx);
                         cx.notify();
                     }))
                 })),
@@ -901,10 +926,9 @@ impl Render for Workspace {
 
 pub fn open_main_window(shared: Shared, start: Page, cx: &mut App) -> anyhow::Result<()> {
     use gpui::{Bounds, WindowBounds, WindowOptions};
-    let state_path = shared
-        .data
-        .db_path()
-        .and_then(|db| window_state::path_for_db(&db));
+    let db_path = shared.data.db_path();
+    let state_path = db_path.as_deref().and_then(window_state::path_for_db);
+    let ui_state_path = db_path.as_deref().and_then(ui_state::path_for_db);
     let restored = state_path
         .as_deref()
         .and_then(window_state::load)
@@ -933,6 +957,9 @@ pub fn open_main_window(shared: Shared, start: Page, cx: &mut App) -> anyhow::Re
             let view = cx.new(|cx| Workspace::with_shared(shared, start, window, cx));
             if let Some(path) = state_path {
                 view.update(cx, |this, cx| this.persist_window_state(path, window, cx));
+            }
+            if let Some(path) = ui_state_path {
+                view.update(cx, |this, _| this.restore_ui_state(path));
             }
             cx.new(|cx| gpui_component::Root::new(view, window, cx))
         },
@@ -1035,5 +1062,65 @@ mod tests {
         let tokens = point(toggle.right() - px(12.), toggle.center().y);
         cx.simulate_click(tokens, Modifiers::default());
         assert_eq!(metric(&mut cx), Some(Metric::Tokens));
+    }
+
+    #[gpui::test]
+    async fn remembers_the_last_metric(cx: &mut TestAppContext) {
+        cx.update(gpui_component::init);
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("ui_state.json");
+        ui_state::save(
+            &path,
+            &ui_state::UiState {
+                metric: Metric::Tokens,
+            },
+        )
+        .unwrap();
+        let mut workspace = None;
+        let window = cx.update(|cx| {
+            cx.open_window(Default::default(), |window, cx| {
+                let data = Arc::new(MockData::new(7, data::now()));
+                let view = cx
+                    .new(|cx| Workspace::new(data, SyncSource::Mock, Page::Dashboard, window, cx));
+                view.update(cx, |this, _| this.restore_ui_state(path.clone()));
+                workspace = Some(view.clone());
+                cx.new(|cx| gpui_component::Root::new(view, window, cx))
+            })
+            .unwrap()
+        });
+        let workspace = workspace.unwrap();
+        let mut cx = VisualTestContext::from_window(window.into(), cx);
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let dashboard = cx.update(|_, cx| {
+            workspace
+                .read(cx)
+                .dashboard
+                .as_ref()
+                .map(|d| d.read(cx).metric())
+        });
+        assert_eq!(dashboard, Some(Metric::Tokens));
+
+        let toggle = cx.debug_bounds("dashboard-metric").unwrap();
+        let cost = point(toggle.left() + px(12.), toggle.center().y);
+        cx.simulate_click(cost, Modifiers::default());
+        let task = cx.update(|_, cx| workspace.update(cx, |w, _| w.ui_save.take()));
+        task.unwrap().await;
+        assert_eq!(ui_state::load(&path).metric, Metric::Cost);
+
+        cx.update(|window, cx| {
+            workspace.update(cx, |w, cx| {
+                w.page = Page::Projects;
+                cx.notify();
+            });
+            window.draw(cx).clear(cx);
+        });
+        let projects = cx.update(|_, cx| {
+            workspace
+                .read(cx)
+                .projects
+                .as_ref()
+                .map(|p| p.read(cx).metric())
+        });
+        assert_eq!(projects, Some(Metric::Cost));
     }
 }

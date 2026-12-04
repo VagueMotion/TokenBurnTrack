@@ -9,6 +9,7 @@ use gpui::{
 };
 use gpui_component::{ActiveTheme, StyledExt, h_flex, v_flex};
 use jiff::SignedDuration;
+use serde::{Deserialize, Serialize};
 use tbt_core::HarnessId;
 use tbt_store::{BucketGroup, BucketSize, KpiSummary, ModelStats, ProjectStats, QueryFilter};
 
@@ -28,7 +29,8 @@ use crate::ui;
 
 const TOP_N: usize = 6;
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Metric {
     #[default]
     Cost,
