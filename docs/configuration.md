@@ -41,7 +41,7 @@ examples are in
 The data directory is chosen in this order: `--data-dir`, `TBT_DATA_DIR`, `data_dir` in
 the config, then the platform default (`~/.local/share/tokenburntrack` on Linux).
 
-## Window position
+## Remembered window and view
 
 The app remembers the window's size, position, display and whether it was maximized or
 fullscreen, and stores them in `window_state.json` next to the database. A saved position
@@ -49,6 +49,9 @@ that is no longer on any connected display is ignored and the window opens cente
 Wayland the compositor decides where windows go, so only the size and the maximized and
 fullscreen state are restored there. On X11 fullscreen is restored as a window of the same
 size.
+
+It also remembers whether the top bar was last set to Cost or Tokens, in `ui_state.json`
+next to the database.
 
 ## Harness locations
 

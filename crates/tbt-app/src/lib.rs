@@ -9,6 +9,7 @@ pub mod pages;
 pub mod palette;
 pub mod tray;
 pub mod ui;
+pub mod ui_state;
 pub mod update;
 pub mod window_state;
 pub mod workspace;

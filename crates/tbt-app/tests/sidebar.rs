@@ -30,7 +30,7 @@ fn github_link_sits_bottom_left_and_opens_the_repo(cx: &mut TestAppContext) {
     cx.simulate_click(link.center(), Modifiers::default());
     assert_eq!(
         cx.opened_url().as_deref(),
-        Some("https://github.com/VegueMotion/TokenBurnTrack")
+        Some("https://github.com/VagueMotion/TokenBurnTrack")
     );
 }
 
@@ -53,7 +53,7 @@ fn update_notice_sits_above_sync_opens_release_and_dismisses(cx: &mut TestAppCon
     cx.update(|window, cx| window.draw(cx).clear(cx));
     assert!(cx.debug_bounds("update-available").is_none());
 
-    let url = "https://github.com/VegueMotion/TokenBurnTrack/releases/tag/v9.9.9";
+    let url = "https://github.com/VagueMotion/TokenBurnTrack/releases/tag/v9.9.9";
     cx.update(|_, cx| {
         let state = workspace.read(cx).app_state().clone();
         state.update(cx, |s, cx| {

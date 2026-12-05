@@ -98,6 +98,16 @@ impl Col {
 }
 
 pub fn table(cols: &[Col], rows: Vec<Vec<AnyElement>>, cx: &App) -> impl IntoElement {
+    let header = cols.iter().map(|c| c.title.into_any_element()).collect();
+    table_with_header(cols, header, rows, cx)
+}
+
+pub fn table_with_header(
+    cols: &[Col],
+    header: Vec<AnyElement>,
+    rows: Vec<Vec<AnyElement>>,
+    cx: &App,
+) -> impl IntoElement {
     let t = cx.theme();
     let (muted, border, even) = (t.muted_foreground, t.border, t.foreground.opacity(0.025));
     v_flex()
@@ -112,7 +122,7 @@ pub fn table(cols: &[Col], rows: Vec<Vec<AnyElement>>, cx: &App) -> impl IntoEle
                 .border_color(border)
                 .text_xs()
                 .text_color(muted)
-                .children(cols.iter().map(|c| c.cell(c.title))),
+                .children(cols.iter().zip(header).map(|(c, h)| c.cell(h))),
         )
         .children(rows.into_iter().enumerate().map(|(i, cells)| {
             h_flex()
