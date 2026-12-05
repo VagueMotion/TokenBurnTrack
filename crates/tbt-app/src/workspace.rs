@@ -29,7 +29,7 @@ use crate::pages::settings::SettingsPage;
 use crate::palette::{harness_color, harness_label};
 use crate::{ui_state, window_state};
 
-const REPO_URL: &str = "https://github.com/VegueMotion/TokenBurnTrack";
+const REPO_URL: &str = "https://github.com/VagueMotion/TokenBurnTrack";
 const TOP_HARNESSES: usize = 3;
 const SIDEBAR_WIDTH: f32 = 200.;
 const TITLE_BAR_HEIGHT: f32 = 34.;

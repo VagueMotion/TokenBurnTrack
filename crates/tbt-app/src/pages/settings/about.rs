@@ -3,8 +3,8 @@ use std::path::Path;
 pub const APP_NAME: &str = "TokenBurnTrack";
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 pub const LICENSE: &str = env!("CARGO_PKG_LICENSE");
-pub const REPO_URL: &str = "https://github.com/VegueMotion/TokenBurnTrack";
-pub const ISSUES_URL: &str = "https://github.com/VegueMotion/TokenBurnTrack/issues";
+pub const REPO_URL: &str = "https://github.com/VagueMotion/TokenBurnTrack";
+pub const ISSUES_URL: &str = "https://github.com/VagueMotion/TokenBurnTrack/issues";
 pub const LICENSE_URL: &str = "https://www.gnu.org/licenses/gpl-3.0.html";
 
 pub fn build_kind() -> &'static str {

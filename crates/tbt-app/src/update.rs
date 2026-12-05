@@ -7,7 +7,7 @@ use serde::Deserialize;
 use crate::app_state::AppState;
 use crate::pages::settings::about::{REPO_URL, VERSION};
 
-const LATEST_URL: &str = "https://api.github.com/repos/VegueMotion/TokenBurnTrack/releases/latest";
+const LATEST_URL: &str = "https://api.github.com/repos/VagueMotion/TokenBurnTrack/releases/latest";
 const TIMEOUT: Duration = Duration::from_secs(15);
 const MAX_BYTES: u64 = 1 << 20;
 

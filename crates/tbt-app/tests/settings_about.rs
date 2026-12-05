@@ -35,11 +35,11 @@ fn about_tab_links_to_source_issues_and_license(cx: &mut TestAppContext) {
     for (selector, url) in [
         (
             "about-source",
-            "https://github.com/VegueMotion/TokenBurnTrack",
+            "https://github.com/VagueMotion/TokenBurnTrack",
         ),
         (
             "about-issues",
-            "https://github.com/VegueMotion/TokenBurnTrack/issues",
+            "https://github.com/VagueMotion/TokenBurnTrack/issues",
         ),
         ("about-license", "https://www.gnu.org/licenses/gpl-3.0.html"),
     ] {
