@@ -805,10 +805,27 @@ impl Workspace {
         let state = self.app_state.read(cx).clone();
         let t = cx.theme();
         let border = t.border;
+        let (now, tz) = (Timestamp::now(), state.tz());
+        let step = |id: &'static str, icon: IconName, steps: i64, disabled: bool| {
+            let app_state = self.app_state.clone();
+            Button::new(id)
+                .small()
+                .ghost()
+                .icon(icon)
+                .disabled(disabled)
+                .on_click(move |_, _, cx| {
+                    app_state.update(cx, |s, cx| {
+                        if let Some(r) = s.range.shift(steps, Timestamp::now(), &s.tz()) {
+                            s.change_range(r, cx);
+                        }
+                    });
+                })
+        };
         let ranges = h_flex()
             .id("date-ranges")
             .debug_selector(|| "date-ranges".into())
             .gap_1()
+            .child(step("range-prev", IconName::ChevronLeft, -1, false))
             .children(DateRange::PRESETS.into_iter().map(|r| {
                 let app_state = self.app_state.clone();
                 Button::new(SharedString::from(format!("range-{}", r.label())))
@@ -820,7 +837,13 @@ impl Workspace {
                         app_state.update(cx, |s, cx| s.change_range(r, cx));
                     })
             }))
-            .child(self.render_custom_range(&state, cx));
+            .child(self.render_custom_range(&state, cx))
+            .child(step(
+                "range-next",
+                IconName::ChevronRight,
+                1,
+                state.range.shift(1, now, &tz).is_none(),
+            ));
         let mut chips = vec![
             self.chip(
                 "harness-all".into(),
