@@ -3,14 +3,17 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, Context, Entity, IntoElement, ParentElement, Render, Styled, Subscription, Task,
-    Window, div, prelude::*, px,
+    AnyElement, App, ClipboardItem, Context, Entity, IntoElement, ParentElement, Render, Styled,
+    Subscription, Task, Window, div, prelude::*, px,
 };
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::input::{InputEvent, Textarea, TextareaState};
 use gpui_component::scroll::ScrollableElement;
 use gpui_component::switch::Switch;
-use gpui_component::{ActiveTheme, Disableable, Sizable, StyledExt, h_flex, v_flex};
+use gpui_component::tooltip::Tooltip;
+use gpui_component::{
+    ActiveTheme, Disableable, Icon, IconName, Sizable, StyledExt, h_flex, v_flex,
+};
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
 use tbt_collector::{CollectorConfig, builtin_adapters};
@@ -27,6 +30,7 @@ use crate::ui::{self, Col};
 const RUN_LIMIT: usize = 20;
 const READ_ONLY_TIP: &str = "Mock data is read-only; start the app with a data directory to edit";
 const SAVED_NOTICE: &str = "Saved. The change takes effect on the next sync.";
+const COPY_TIP: &str = "Click to copy all warnings and errors";
 
 pub fn default_roots() -> HashMap<HarnessId, Vec<PathBuf>> {
     let config = CollectorConfig::load_default().unwrap_or_default();
@@ -545,23 +549,74 @@ impl HarnessesPage {
                 .child(div().text_sm().text_color(fg).child(value))
         };
         let errors = h.last_warnings.iter().filter(|w| is_error(w)).count();
-        let warnings =
+        let warnings: AnyElement = if h.last_warnings.is_empty() {
+            div()
+                .text_xs()
+                .text_color(muted)
+                .child("No warnings in the latest run")
+                .into_any_element()
+        } else {
+            let all_text = h
+                .last_warnings
+                .iter()
+                .map(warning_text)
+                .collect::<Vec<_>>()
+                .join("\n");
             v_flex()
                 .gap_1()
-                .child(div().text_xs().text_color(muted).child(
-                    match (h.last_warnings.len(), errors) {
-                        (0, _) => "No warnings in the latest run".to_owned(),
-                        (n, 0) => format!("Warnings in the latest run ({n})"),
-                        (n, e) => format!("Warnings in the latest run ({n}, {e} errors)"),
-                    },
-                ))
-                .when(!h.last_warnings.is_empty(), |d| {
-                    d.child(
-                        div().rounded_md().border_1().border_color(border).child(
+                .child(
+                    h_flex()
+                        .items_center()
+                        .child(div().flex_1().text_xs().text_color(muted).child(
+                            match (h.last_warnings.len(), errors) {
+                                (0, _) => "No warnings in the latest run".to_owned(),
+                                (n, 0) => format!("Warnings in the latest run ({n})"),
+                                (n, e) => format!("Warnings in the latest run ({n}, {e} errors)"),
+                            },
+                        ))
+                        .child(
+                            div()
+                                .id(("warnings-copy", ix))
+                                .tooltip(move |window, cx| {
+                                    Tooltip::new(COPY_TIP.to_owned()).build(window, cx)
+                                })
+                                .cursor_pointer()
+                                .px_1()
+                                .rounded(px(4.))
+                                .text_color(muted)
+                                .hover(|s| s.text_color(fg))
+                                .on_click({
+                                    let all_text = all_text.clone();
+                                    move |_: &gpui::ClickEvent, _: &mut Window, cx: &mut App| {
+                                        cx.write_to_clipboard(ClipboardItem::new_string(
+                                            all_text.clone(),
+                                        ));
+                                    }
+                                })
+                                .child(Icon::new(IconName::Copy).size_3p5()),
+                        ),
+                )
+                .child(
+                    div()
+                        .id(("warnings", ix))
+                        .rounded_md()
+                        .border_1()
+                        .border_color(border)
+                        .cursor_pointer()
+                        .on_click({
+                            let all_text = all_text.clone();
+                            move |_: &gpui::ClickEvent, _: &mut Window, cx: &mut App| {
+                                cx.write_to_clipboard(ClipboardItem::new_string(all_text.clone()));
+                            }
+                        })
+                        .tooltip(move |window, cx| {
+                            Tooltip::new(COPY_TIP.to_owned()).build(window, cx)
+                        })
+                        .child(
                             div()
                                 .max_h(px(140.))
                                 .overflow_y_scrollbar()
-                                .id(("warnings", ix))
+                                .id(("warnings-scroll", ix))
                                 .p_2()
                                 .children(h.last_warnings.iter().map(|w| {
                                     let error = is_error(w);
@@ -573,8 +628,9 @@ impl HarnessesPage {
                                         .child(warning_text(w))
                                 })),
                         ),
-                    )
-                });
+                )
+                .into_any_element()
+        };
         v_flex()
             .gap_3()
             .p_4()
