@@ -87,6 +87,35 @@ impl DateRange {
         Some((first, last.max(first)))
     }
 
+    pub fn shift(&self, steps: i64, now: Timestamp, tz: &TimeZone) -> Option<DateRange> {
+        let r = self.time_range(now, tz);
+        let first = r.start.to_zoned_datetime(tz.clone()).date();
+        let last = (r.end - SignedDuration::from_secs(1))
+            .to_zoned_datetime(tz.clone())
+            .date()
+            .max(first);
+        let len = first.until(last).ok()?.get_days() as i64;
+        let today = now.to_zoned_datetime(tz.clone()).date();
+        let mut new_last = last
+            .checked_add((len + 1).checked_mul(steps)?.days())
+            .ok()?;
+        if new_last > today {
+            new_last = today;
+        }
+        let new_first = new_last.checked_sub(len.days()).ok()?;
+        if new_first == first {
+            return None;
+        }
+        let shifted = DateRange::from_days(new_first, new_last, tz)?;
+        let range = shifted.time_range(now, tz);
+        Some(
+            DateRange::PRESETS
+                .into_iter()
+                .find(|p| p.time_range(now, tz) == range)
+                .unwrap_or(shifted),
+        )
+    }
+
     pub fn bucket(&self) -> BucketSize {
         match self {
             DateRange::Today => BucketSize::Hour,
@@ -442,6 +471,41 @@ mod tests {
         assert_eq!(f.bucket, BucketSize::Hour);
         let long = TimeRange::new(r.start, ts("2026-11-20T00:00:00Z"));
         assert_eq!(DateRange::Custom(long).bucket(), BucketSize::Day);
+    }
+
+    #[test]
+    fn shift_keeps_length_and_returns_to_presets() {
+        let tz = time_zone("Europe/Berlin");
+        let now = ts("2026-11-23T15:20:00Z");
+        let d = jiff::civil::date;
+
+        let back = DateRange::Last7Days.shift(-1, now, &tz).unwrap();
+        assert_eq!(
+            back.custom_days(&tz),
+            Some((d(2026, 11, 10), d(2026, 11, 16)))
+        );
+        assert_eq!(back.shift(1, now, &tz), Some(DateRange::Last7Days));
+        assert_eq!(DateRange::Last7Days.shift(1, now, &tz), None);
+        assert_eq!(DateRange::Today.shift(1, now, &tz), None);
+
+        let near = DateRange::from_days(d(2026, 11, 20), d(2026, 11, 22), &tz).unwrap();
+        assert_eq!(
+            near.shift(1, now, &tz).unwrap().custom_days(&tz),
+            Some((d(2026, 11, 21), d(2026, 11, 23)))
+        );
+
+        let yesterday = DateRange::Today.shift(-1, now, &tz).unwrap();
+        assert_eq!(
+            yesterday.custom_days(&tz),
+            Some((d(2026, 11, 22), d(2026, 11, 22)))
+        );
+        assert_eq!(yesterday.bucket(), BucketSize::Hour);
+
+        let custom = DateRange::from_days(d(2026, 3, 1), d(2026, 3, 3), &tz).unwrap();
+        assert_eq!(
+            custom.shift(1, now, &tz).unwrap().custom_days(&tz),
+            Some((d(2026, 3, 4), d(2026, 3, 6)))
+        );
     }
 
     #[test]
