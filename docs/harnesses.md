@@ -26,8 +26,8 @@ Source files are only ever read. Changing where a harness is read from is covere
 
 ## Notes per harness
 
-**Gemini CLI, Grok Build.** Built from upstream source rather than real logs, so treat
-their numbers with more caution.
+**Grok Build.** Built from upstream source rather than real logs, so treat its numbers
+with more caution.
 
 **Cursor.** Treat its numbers with more caution too: the chat database format is not
 documented. It reads the agent and chat
@@ -39,12 +39,11 @@ does not write per-call usage to disk, only per-model running totals at checkpoi
 shutdown, so each usage row covers the calls since the previous total, and only the CLI is
 read, not Copilot in VS Code or other editors.
 
-**Antigravity.** The least certain parser: Antigravity keeps token counts in undocumented
-protobuf blobs, and the field layout comes from other open-source usage trackers, not from
-Google or from real logs. Model names come from the model picker label
-(`Gemini 3.6 Flash (High)` → `gemini-3.6-flash`), or from the response model when it
-extends that name (`gemini-3.1-pro-preview`), so the thinking level is not priced
-separately. Messages are not read.
+**Antigravity.** Antigravity keeps token counts in undocumented protobuf blobs, and the
+field layout comes from other open-source usage trackers, not from Google. Model names
+come from the model picker label (`Gemini 3.6 Flash (High)` → `gemini-3.6-flash`), or
+from the response model when it extends that name (`gemini-3.1-pro-preview`), so the
+thinking level is not priced separately. Messages are not read.
 
 **LM Studio.** Models run locally, so its usage is counted but has no price unless you add
 one for the `lmstudio` provider.

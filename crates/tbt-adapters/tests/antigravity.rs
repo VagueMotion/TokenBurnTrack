@@ -322,3 +322,89 @@ fn locked_database_is_retried_later() {
     assert_eq!(batch.next_cursor, Cursor::empty());
     assert!(batch.warnings[0].message.contains("locked"));
 }
+
+#[cfg(unix)]
+#[test]
+fn closed_wal_database_in_a_read_only_directory_is_readable() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let (_dir, db) = copy_to_temp(&app_db());
+    {
+        let conn = Connection::open(&db).unwrap();
+        conn.query_row("PRAGMA journal_mode = WAL", [], |_| Ok(()))
+            .unwrap();
+    }
+    let parent = db.parent().unwrap().to_path_buf();
+    assert!(!parent.join(format!("{APP}.db-wal")).exists());
+    let mode = std::fs::Permissions::from_mode;
+    std::fs::set_permissions(&parent, mode(0o555)).unwrap();
+    let result =
+        AntigravityAdapter::new().read(&SourceRef::new(&db, SourceKind::Sqlite), &Cursor::empty());
+    std::fs::set_permissions(&parent, mode(0o755)).unwrap();
+
+    let batch = result.unwrap();
+    assert!(batch.warnings.is_empty(), "{:?}", batch.warnings);
+    assert_eq!(batch.events.len(), 3);
+}
+
+#[cfg(unix)]
+#[test]
+fn wal_database_without_shm_in_a_read_only_directory_is_readable() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let (_dir, db) = copy_to_temp(&app_db());
+    let conn = Connection::open(&db).unwrap();
+    conn.query_row("PRAGMA journal_mode = WAL", [], |_| Ok(()))
+        .unwrap();
+    conn.execute(
+        "INSERT INTO gen_metadata VALUES (?1, ?2, ?3)",
+        params![
+            4i64,
+            generation("Gemini 3.6 Flash (Low)", 10, 5, "resp_wal", T0 + 200),
+            64i64
+        ],
+    )
+    .unwrap();
+
+    let ro_dir = tempfile::tempdir().unwrap();
+    let ro_db = ro_dir.path().join(format!("{APP}.db"));
+    let mut wal_src = db.as_os_str().to_owned();
+    wal_src.push("-wal");
+    let mut wal_dst = ro_db.as_os_str().to_owned();
+    wal_dst.push("-wal");
+    std::fs::copy(&db, &ro_db).unwrap();
+    std::fs::copy(&wal_src, &wal_dst).unwrap();
+    drop(conn);
+
+    let mode = std::fs::Permissions::from_mode;
+    std::fs::set_permissions(&ro_db, mode(0o444)).unwrap();
+    std::fs::set_permissions(&wal_dst, mode(0o444)).unwrap();
+    std::fs::set_permissions(ro_dir.path(), mode(0o555)).unwrap();
+    let result = AntigravityAdapter::new().read(
+        &SourceRef::new(&ro_db, SourceKind::Sqlite),
+        &Cursor::empty(),
+    );
+    std::fs::set_permissions(ro_dir.path(), mode(0o755)).unwrap();
+
+    let batch = result.unwrap();
+    assert!(batch.warnings.is_empty(), "{:?}", batch.warnings);
+    assert_eq!(batch.events.len(), 4);
+    assert_eq!(batch.events[3].dedup_key, "resp_wal");
+    let mut shm_dst = ro_db.as_os_str().to_owned();
+    shm_dst.push("-shm");
+    assert!(!Path::new(&shm_dst).exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn unreadable_database_returns_error() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let (_dir, db) = copy_to_temp(&app_db());
+    let mode = std::fs::Permissions::from_mode;
+    std::fs::set_permissions(&db, mode(0o000)).unwrap();
+    let result =
+        AntigravityAdapter::new().read(&SourceRef::new(&db, SourceKind::Sqlite), &Cursor::empty());
+    std::fs::set_permissions(&db, mode(0o644)).unwrap();
+    assert!(result.is_err());
+}

@@ -12,7 +12,7 @@ finish-args:
   - --filesystem=~/.claude:ro
   - --filesystem=~/.codex:ro
   - --filesystem=~/.copilot/session-state:ro
-  - --filesystem=~/.gemini:ro
+  - --filesystem=~/.gemini
   - --filesystem=~/.grok:ro
   - --filesystem=~/.lmstudio/conversations:ro
   - --filesystem=~/.lmstudio-home-pointer:ro

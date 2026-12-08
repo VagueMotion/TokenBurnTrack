@@ -150,13 +150,13 @@ The screenshots use anonymized fixture data.
 | Codex CLI | ✅ | Passive reader `~/.codex/sessions/**/*.jsonl` |
 | OpenCode | ✅ | Passive reader `~/.local/share/opencode/opencode.db` |
 | LM Studio | ✅ | Passive reader `~/.lmstudio/conversations/**/*.conversation.json` |
-| Gemini CLI | 🧪 | Passive reader `~/.gemini/tmp/<project>/chats/*.jsonl` |
+| Gemini CLI | ✅ | Passive reader `~/.gemini/tmp/<project>/chats/*.jsonl` |
 | Grok Build | 🧪 | Passive reader `~/.grok/sessions/**/usage.json` |
 | pi | 🧪 | Passive reader `~/.pi/agent/sessions/**/*.jsonl` |
 | oh-my-pi | 🧪 | Passive reader `~/.omp/agent/sessions/**/*.jsonl` |
 | Cursor | 🧪 | Passive reader `~/.config/Cursor/User/globalStorage/state.vscdb` |
 | GitHub Copilot CLI | 🧪 | Passive reader `~/.copilot/session-state/*/events.jsonl` |
-| Antigravity | 🧪 | Passive reader `~/.gemini/antigravity*/conversations/*.db` |
+| Antigravity | ✅ | Passive reader `~/.gemini/antigravity*/conversations/*.db` |
 | Zed Agent | 🧪 | Passive reader `~/.local/share/zed/threads/threads.db` |
 | Goose | 🧪 | Passive reader `~/.local/share/goose/sessions/sessions.db` |
 | DeepSeek Harness | 🧪 | Passive reader `~/.dsh/sessions/**/session.v*.jsonl.zstd` |
