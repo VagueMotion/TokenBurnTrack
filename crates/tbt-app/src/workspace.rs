@@ -55,6 +55,7 @@ pub struct Workspace {
     metric: Metric,
     ui_state_path: Option<std::path::PathBuf>,
     ui_save: Option<gpui::Task<()>>,
+    _midnight: gpui::Task<()>,
 }
 
 #[derive(Clone, Copy)]
@@ -233,6 +234,17 @@ impl Workspace {
             cx.notify();
         })
         .detach();
+        let midnight = cx.spawn(async move |this, cx| {
+            loop {
+                let wait = this
+                    .read_with(cx, |w, cx| until_next_day(&w.app_state.read(cx).tz()))
+                    .unwrap_or(std::time::Duration::from_secs(3600));
+                cx.background_executor().timer(wait).await;
+                if this.update(cx, |_, cx| cx.notify()).is_err() {
+                    break;
+                }
+            }
+        });
         Workspace {
             app_state,
             data,
@@ -250,6 +262,7 @@ impl Workspace {
             metric: Metric::default(),
             ui_state_path: None,
             ui_save: None,
+            _midnight: midnight,
         }
     }
 
@@ -1003,6 +1016,13 @@ pub fn window_size_for(screen: Option<gpui::Size<gpui::Pixels>>) -> gpui::Size<g
 
 fn area(s: &gpui::Size<gpui::Pixels>) -> f32 {
     s.width.as_f32() * s.height.as_f32()
+}
+
+fn until_next_day(tz: &jiff::tz::TimeZone) -> std::time::Duration {
+    let now = Timestamp::now();
+    let next = DateRange::Today.time_range(now, tz).end;
+    let secs = next.duration_since(now).as_secs().max(0) as u64;
+    std::time::Duration::from_secs(secs + 1)
 }
 
 #[cfg(test)]
