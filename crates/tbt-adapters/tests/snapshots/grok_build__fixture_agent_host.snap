@@ -1,0 +1,54 @@
+---
+source: crates/tbt-adapters/tests/grok_build.rs
+expression: "Projection::of(&batch)"
+---
+sessions:
+  - ext_id: 3a1c8eda-5da4-40d4-8146-c9e913ad8a13
+    parent_ext_id: ~
+    resumed_from_ext_id: ~
+    project_path: /mnt/bold-juniper-8a/projects/pale-fjord-8a
+    title: sint sunt magna eiusmod dolor amet fug
+    git_branch: ~
+    harness_version: ~
+    started_at: "2026-12-09T11:24:15.531Z"
+    ended_at: "2026-12-09T11:24:25.204Z"
+    has_baseline_hint: false
+  - ext_id: b8abfe34-5fe9-4679-acf0-62053a332eca
+    parent_ext_id: ~
+    resumed_from_ext_id: ~
+    project_path: /mnt/bold-juniper-8a/projects/pale-grove-1b
+    title: sit minim esse dolore aliquip eiusm
+    git_branch: ~
+    harness_version: ~
+    started_at: "2026-12-09T11:29:13.557Z"
+    ended_at: "2026-12-09T11:31:08.207Z"
+    has_baseline_hint: false
+event_count: 2
+totals:
+  (all):
+    calls: 2
+    input: 58131
+    output: 4886
+    cache_write_5m: 0
+    cache_write_1h: 0
+    cache_read: 209536
+    reasoning: 2460
+    total: 272553
+  xai/grok-4.7:
+    calls: 2
+    input: 58131
+    output: 4886
+    cache_write_5m: 0
+    cache_write_1h: 0
+    cache_read: 209536
+    reasoning: 2460
+    total: 272553
+events:
+  - "2026-12-09T11:24:24.987273916Z 2026-12-09T11:24:24.987273916+00:00:1:grok-4.7 grok-4.7 in=15171 out=38 cw5m=0 cw1h=0 cr=2560 rs=28"
+  - "2026-12-09T11:31:07.984014416Z 2026-12-09T11:31:07.984014416+00:00:1:grok-4.7 grok-4.7 in=42960 out=4848 cw5m=0 cw1h=0 cr=206976 rs=2432"
+message_count: 0
+messages_by_kind: {}
+messages_linked_to_events: 0
+messages_with_preview: 0
+tools: {}
+warnings: []

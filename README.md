@@ -151,7 +151,7 @@ The screenshots use anonymized fixture data.
 | OpenCode | ✅ | Passive reader `~/.local/share/opencode/opencode.db` |
 | LM Studio | ✅ | Passive reader `~/.lmstudio/conversations/**/*.conversation.json` |
 | Gemini CLI | ✅ | Passive reader `~/.gemini/tmp/<project>/chats/*.jsonl` |
-| Grok Build | 🧪 | Passive reader `~/.grok/sessions/**/usage.json` |
+| Grok Build | 🧪 | Passive reader `~/.grok/agent-host/sessions/*/usage.json` and `~/.grok/sessions/**/usage.json` |
 | pi | 🧪 | Passive reader `~/.pi/agent/sessions/**/*.jsonl` |
 | oh-my-pi | 🧪 | Passive reader `~/.omp/agent/sessions/**/*.jsonl` |
 | Cursor | 🧪 | Passive reader `~/.config/Cursor/User/globalStorage/state.vscdb` |
