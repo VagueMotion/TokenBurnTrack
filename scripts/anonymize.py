@@ -53,6 +53,7 @@ KEEP_KEYS = {
     "limit_id", "codex_error_info", "trigger", "via", "priority", "vcs", "icon_color", "strategy",
     "betas", "shell", "platform", "media_type", "promptCacheRequested",
     "identifier", "indexedModelIdentifier", "senderName", "stepIdentifier", "stopReason",
+    "primaryModelId", "origin",
 }
 MODEL_REF_KEYS = {"id", "providerID", "variant", "name"}
 ENUMISH_KEYS = {"summary", "reason", "access"}

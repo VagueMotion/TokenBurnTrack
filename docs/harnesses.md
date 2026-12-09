@@ -8,7 +8,7 @@ Source files are only ever read. Changing where a harness is read from is covere
 | Claude Code | `~/.claude/projects/**/*.jsonl` (sessions and subagent runs) |
 | Codex CLI | `~/.codex/sessions/YYYY/MM/DD/*.jsonl` |
 | Gemini CLI | `~/.gemini/tmp/<project>/chats/*.jsonl` and legacy `session-*.json` (macOS also `~/.cache/.gemini/tmp`) |
-| Grok Build | `~/.grok/sessions/<cwd>/<session>/usage.json` (subagent sessions are skipped; their usage is already in the parent) |
+| Grok Build | `~/.grok/agent-host/sessions/<session>/usage.json` (Grok Build 2.x) and `~/.grok/sessions/<cwd>/<session>/usage.json` (1.x; subagent sessions are skipped, their usage is already in the parent) |
 | pi | `~/.pi/agent/sessions/--<cwd>--/*.jsonl` (turns a fork copied from its parent are skipped) |
 | oh-my-pi | `~/.omp/agent/sessions/<project>/**/*.jsonl`, each profile's `~/.omp/profiles/<profile>/agent/sessions`, and `$XDG_DATA_HOME/omp` once oh-my-pi has moved its data there (subagent and advisor transcripts included) |
 | OpenCode | `~/.local/share/opencode/opencode.db` (opened read-only) |
@@ -26,8 +26,10 @@ Source files are only ever read. Changing where a harness is read from is covere
 
 ## Notes per harness
 
-**Grok Build.** Built from upstream source rather than real logs, so treat its numbers
-with more caution.
+**Grok Build.** Grok Build 2.x writes `usage.json` only when a turn ends, so a turn
+still running shows up after it finishes. 2.x does not report a dollar amount; cost comes
+from the price table. The 1.x reader was built from upstream source rather than real logs,
+so treat its numbers with more caution.
 
 **Cursor.** Treat its numbers with more caution too: the chat database format is not
 documented. It reads the agent and chat
