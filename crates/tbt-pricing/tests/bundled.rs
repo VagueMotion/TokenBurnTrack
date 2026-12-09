@@ -129,6 +129,19 @@ fn bundled_cost_of_a_claude_code_call() {
     assert_eq!(cost(&e, price), Micros(24 + 24_680 + 96_000 + 36_000));
 }
 
+#[test]
+fn bundled_cost_of_a_grok_build_turn() {
+    let cat = catalog();
+    let price = cat.price_for("xai", "grok-4.7", ts(NOW)).price().unwrap();
+    let short = tokens(event("xai", "grok-4.7", NOW), 15_171, 38, 0, 0, 2_560);
+    assert_eq!(cost(&short, price), Micros(30_342 + 228 + 1_280));
+    let long = tokens(event("xai", "grok-4.7", NOW), 48_169, 7_937, 0, 0, 523_776);
+    assert_eq!(
+        cost(&long, price),
+        Micros(96_338 * 2 + 47_622 * 2 + 261_888 * 2)
+    );
+}
+
 fn fixtures_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures")
 }

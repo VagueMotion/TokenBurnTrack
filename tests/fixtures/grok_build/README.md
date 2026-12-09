@@ -1,6 +1,23 @@
 # Grok Build fixtures
 
-**confidence: low.** Grok Build is not installed on the harvest machine. These files
+## 2.0.15
+
+**confidence: high.** Real Grok Build 2.0.15 logs, anonymized with `scripts/anonymize.py`.
+`2.0.15/` is a `GROK_HOME`: sessions live flat in `agent-host/sessions/<session id>/`,
+each with `usage.json` (same format as 1.0.45 below; turns carry a `turnId` and no
+`costUsdTicks`) and `meta.json` (camelCase: `sessionId`, `origin`, `createdAtMs`,
+`updatedAtMs` in epoch milliseconds, `title`, `workspacePaths`). `usage.json` is written
+when a turn ends, so a session with no finished turn has only `meta.json`.
+`~/.grok/sessions/<cwd>/` then holds only `prompt_history.jsonl`, which has no token counts.
+
+| Session dir under `2.0.15/agent-host/sessions/` | Scenario |
+|---|---|
+| `3a1c8eda-…13/` | one turn, `grok-4.7`, small prompt |
+| `b8abfe34-…ca/` | one turn with 8 model calls, mostly cache reads |
+
+## 1.0.45
+
+**confidence: low.** Grok Build was not installed on the harvest machine. These files
 were written by a one-off script that follows the upstream source; no real Grok Build
 wrote them. Titles are lorem, ids are made up, token numbers and costs are plausible
 but invented. Model ids used: `grok-4.5`, `grok-3-fast`, `grok-4`.

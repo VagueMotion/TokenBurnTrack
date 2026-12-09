@@ -262,7 +262,7 @@ Format notes:
 
 ## Grok Build (`grok_build/`)
 
-Synthetic, built from upstream source. See `grok_build/README.md`.
+`1.0.45/` is synthetic, built from upstream source; `2.0.15/` is real, anonymized. See `grok_build/README.md`.
 
 ## Antigravity (`antigravity/1.1.17/{antigravity,antigravity-cli}/conversations/<id>.db`)
 
