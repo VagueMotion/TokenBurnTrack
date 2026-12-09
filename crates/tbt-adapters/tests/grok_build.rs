@@ -39,43 +39,20 @@ fn golden_agent_host() {
 }
 
 #[test]
-fn agent_host_session_reads_meta_json() {
-    let src = SourceRef::new(
-        fixture(GROK_HOME_2)
-            .join("agent-host/sessions")
-            .join(AGENT_HOST)
-            .join("usage.json"),
-        SourceKind::JsonFile,
-    );
-    let batch = read_to_end(&GrokBuildAdapter::new(), &src, &Cursor::empty());
-
-    let [event] = batch.events.as_slice() else {
-        panic!("expected one event: {:?}", batch.events);
-    };
-    assert_eq!(event.model, "grok-4.7");
-    assert_eq!(event.provider, "xai");
-    assert_eq!(event.input_tokens, 249936 - 206976);
-    assert_eq!(event.cache_read_tokens, 206976);
-    assert_eq!(event.output_tokens, 4848);
-    assert_eq!(event.reasoning_tokens, 2432);
-    assert_eq!(event.reported_cost, None);
-    let [session] = batch.sessions.as_slice() else {
-        panic!("expected one session: {:?}", batch.sessions);
-    };
-    assert_eq!(session.ext_id, AGENT_HOST);
-    assert_eq!(
-        session.project_path.as_deref(),
-        Some("/mnt/bold-juniper-8a/projects/pale-grove-1b")
-    );
-    assert_eq!(
-        session.title.as_deref(),
-        Some("sit minim esse dolore aliquip eiusm")
-    );
-    assert_eq!(
-        session.started_at,
-        Some(tbt_core::Timestamp::from_millisecond(1796815753557).unwrap())
-    );
-    assert_eq!(event.project_path, session.project_path);
+fn agent_host_events_carry_the_meta_json_project_and_no_cost() {
+    let roots = default_roots_from(Some(fixture(GROK_HOME_2).into()), None);
+    let batch = read_all(&GrokBuildAdapter::new(), &roots);
+    assert_eq!(batch.events.len(), 2);
+    for event in &batch.events {
+        let session = batch
+            .sessions
+            .iter()
+            .find(|s| s.ext_id == event.session_ext_id)
+            .unwrap();
+        assert!(event.project_path.is_some());
+        assert_eq!(event.project_path, session.project_path);
+        assert_eq!(event.reported_cost, None);
+    }
 }
 
 #[test]
