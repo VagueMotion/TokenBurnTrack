@@ -785,3 +785,33 @@ effective_from = "2025-01-01T00:00:00Z"
 input = "0.10"
 output = "0.40"
 cache_read = "0.01"
+
+# ---- xAI ----
+
+# LiteLLM, retrieved 2026-12-09
+[[price]]
+provider = "xai"
+model = "grok-4.7"
+effective_from = "2025-01-01T00:00:00Z"
+input = "2"
+output = "6"
+cache_read = "0.50"
+long_context = { threshold = 200000, input = "2", output = "2", cache_read = "2" }
+
+[[price]]
+provider = "xai"
+model = "grok-4.6"
+effective_from = "2025-01-01T00:00:00Z"
+input = "2"
+output = "6"
+cache_read = "0.50"
+long_context = { threshold = 200000, input = "2", output = "2", cache_read = "2" }
+
+[[price]]
+provider = "xai"
+model = "grok-4.5"
+effective_from = "2025-01-01T00:00:00Z"
+input = "2"
+output = "6"
+cache_read = "0.30"
+long_context = { threshold = 200000, input = "2", output = "2", cache_read = "2" }
