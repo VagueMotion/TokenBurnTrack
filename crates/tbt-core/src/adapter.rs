@@ -2,7 +2,9 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Cursor, HarnessId, MessageRecord, ParseWarning, Result, SessionUpsert, UsageEvent};
+use crate::{
+    Cursor, HarnessId, LimitSample, MessageRecord, ParseWarning, Result, SessionUpsert, UsageEvent,
+};
 
 pub trait HarnessAdapter: Send + Sync {
     fn id(&self) -> HarnessId;
@@ -40,6 +42,7 @@ pub struct ReadBatch {
     pub sessions: Vec<SessionUpsert>,
     pub events: Vec<UsageEvent>,
     pub messages: Vec<MessageRecord>,
+    pub limits: Vec<LimitSample>,
     pub next_cursor: Cursor,
     pub warnings: Vec<ParseWarning>,
 }
@@ -56,6 +59,7 @@ impl ReadBatch {
         self.sessions.is_empty()
             && self.events.is_empty()
             && self.messages.is_empty()
+            && self.limits.is_empty()
             && self.warnings.is_empty()
     }
 }

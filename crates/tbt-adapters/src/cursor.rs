@@ -652,6 +652,7 @@ impl<'a> Reader<'a> {
             sessions,
             events: self.events,
             messages: self.messages,
+            limits: Vec::new(),
             next_cursor: Cursor::empty(),
             warnings: self.warnings,
         }

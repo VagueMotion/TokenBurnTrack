@@ -496,6 +496,7 @@ impl<'a> Builder<'a> {
             sessions: self.sessions,
             events: self.events,
             messages: self.messages,
+            limits: Vec::new(),
             next_cursor: Cursor::from_state(&self.state)?,
             warnings: self.warnings,
         })

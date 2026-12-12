@@ -3,8 +3,8 @@ use std::path::Path;
 
 use rusqlite::{Connection, OptionalExtension, params};
 use tbt_core::{
-    Cursor, Hour, MessageRecord, Micros, PricedEvent, ProjectId, SessionId, SessionUpsert,
-    SourceFileId, Timestamp, TokenCounts,
+    Cursor, Hour, LimitSample, MessageRecord, Micros, PricedEvent, ProjectId, SessionId,
+    SessionUpsert, SourceFileId, Timestamp, TokenCounts,
 };
 
 use crate::api::{Result, StoreError};
@@ -793,6 +793,56 @@ pub(crate) fn insert_messages(
             inserted += 1;
         } else if let Some(ev) = event {
             link.execute(params![session, m.key, ev])?;
+        }
+    }
+    Ok(inserted)
+}
+
+pub(crate) fn insert_limit_samples(
+    conn: &Connection,
+    harness: &str,
+    samples: &[LimitSample],
+) -> Result<usize> {
+    ensure_harness(conn, harness)?;
+    let mut insert = conn.prepare_cached(
+        "INSERT INTO limit_sample(harness_id, limit_id, window_minutes, resets_at, used_bp,
+           status, plan, first_seen, last_seen)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?8)
+         ON CONFLICT(harness_id, limit_id, window_minutes, resets_at, used_bp, status)
+         DO NOTHING",
+    )?;
+    let mut bump = conn.prepare_cached(
+        "UPDATE limit_sample SET last_seen = max(last_seen, ?8)
+         WHERE harness_id = ?1 AND limit_id = ?2 AND window_minutes = ?3
+           AND resets_at = ?4 AND used_bp = ?5 AND status = ?6",
+    )?;
+    let mut inserted = 0;
+    for s in samples {
+        let resets_at = s.resets_at.map_or(0, |t| t.as_second());
+        let used_bp = s.used_bp.map_or(-1, i64::from);
+        let n = insert.execute(params![
+            harness,
+            s.limit_id,
+            i64::from(s.window_minutes),
+            resets_at,
+            used_bp,
+            s.status.as_str(),
+            s.plan,
+            DbTs(s.observed_at),
+        ])?;
+        if n == 0 {
+            bump.execute(params![
+                harness,
+                s.limit_id,
+                i64::from(s.window_minutes),
+                resets_at,
+                used_bp,
+                s.status.as_str(),
+                s.plan,
+                DbTs(s.observed_at),
+            ])?;
+        } else {
+            inserted += 1;
         }
     }
     Ok(inserted)

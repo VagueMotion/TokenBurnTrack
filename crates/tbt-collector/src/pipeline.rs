@@ -557,6 +557,7 @@ fn write_batch(
         sessions,
         mut events,
         messages,
+        limits: _,
         next_cursor,
         warnings: _,
     } = batch;

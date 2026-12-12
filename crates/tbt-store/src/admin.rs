@@ -154,6 +154,14 @@ pub(crate) fn mark_source_missing(
     Ok(())
 }
 
+pub(crate) fn reset_cursors(conn: &Connection, harness: &HarnessId) -> Result<u64> {
+    let n = conn.execute(
+        "UPDATE source_file SET cursor_json = 'null' WHERE harness_id = ?1",
+        [harness.as_str()],
+    )?;
+    Ok(u64::try_from(n).unwrap_or(0))
+}
+
 pub(crate) fn register_harness(
     conn: &Connection,
     id: &HarnessId,

@@ -185,6 +185,29 @@ str_enum!(MessageKind {
     Thinking => "thinking",
 });
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LimitStatus {
+    Ok,
+    Rejected,
+}
+
+str_enum!(LimitStatus {
+    Ok => "ok",
+    Rejected => "rejected",
+});
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LimitSample {
+    pub limit_id: String,
+    pub window_minutes: u32,
+    pub observed_at: Timestamp,
+    pub used_bp: Option<u16>,
+    pub resets_at: Option<Timestamp>,
+    pub status: LimitStatus,
+    pub plan: Option<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ParseWarning {
     pub harness: HarnessId,

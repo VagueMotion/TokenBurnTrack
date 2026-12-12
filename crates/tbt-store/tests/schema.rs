@@ -23,7 +23,7 @@ fn migrates_empty_db_to_latest() {
     let version: i64 = raw
         .query_row("PRAGMA user_version", [], |r| r.get(0))
         .unwrap();
-    assert_eq!(version, 3);
+    assert_eq!(version, 4);
     assert_eq!(
         tables(&raw),
         [
@@ -32,6 +32,7 @@ fn migrates_empty_db_to_latest() {
             "hourly_session_usage",
             "hourly_usage",
             "ingest_run",
+            "limit_sample",
             "message",
             "model_price",
             "project",

@@ -174,6 +174,7 @@ impl AntigravityAdapter {
             sessions: session.into_iter().collect(),
             events: reader.events,
             messages: Vec::new(),
+            limits: Vec::new(),
             next_cursor: Cursor::empty(),
             warnings: reader.warnings,
         };

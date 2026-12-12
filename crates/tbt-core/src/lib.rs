@@ -18,8 +18,8 @@ pub use adapter::{HarnessAdapter, ReadBatch, SourceKind, SourceRef};
 pub use cursor::Cursor;
 pub use error::{Error, Result};
 pub use event::{
-    BaselineHint, MessageKind, MessageRecord, MessageRole, ParseWarning, PricedEvent,
-    SessionUpsert, UsageEvent,
+    BaselineHint, LimitSample, LimitStatus, MessageKind, MessageRecord, MessageRole, ParseWarning,
+    PricedEvent, SessionUpsert, UsageEvent,
 };
 pub use ids::{EventId, HarnessId, PriceId, ProjectId, RunId, SessionId, SourceFileId};
 pub use money::Micros;

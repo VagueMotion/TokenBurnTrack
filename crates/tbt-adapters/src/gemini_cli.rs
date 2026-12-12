@@ -585,6 +585,7 @@ impl<'a> Emitter<'a> {
             sessions,
             events: self.events,
             messages: self.messages,
+            limits: Vec::new(),
             next_cursor,
             warnings: self.warnings,
         }

@@ -4,8 +4,8 @@ use std::path::{Path, PathBuf};
 
 use common::*;
 use tbt_core::{
-    HarnessId, MessageKind, MessageRecord, MessageRole, ProjectId, SessionId, SessionUpsert,
-    TokenCounts,
+    HarnessId, LimitSample, LimitStatus, MessageKind, MessageRecord, MessageRole, ProjectId,
+    SessionId, SessionUpsert, TokenCounts,
 };
 
 #[test]
@@ -413,4 +413,97 @@ fn messages_are_idempotent_and_linked() {
         )
         .unwrap();
     assert_eq!(linked, 2);
+}
+
+fn limit(limit_id: &str, window: u32, at: &str, used: Option<u16>) -> LimitSample {
+    LimitSample {
+        limit_id: limit_id.into(),
+        window_minutes: window,
+        observed_at: ts(at),
+        used_bp: used,
+        resets_at: None,
+        status: LimitStatus::Ok,
+        plan: None,
+    }
+}
+
+#[test]
+fn limit_samples_are_idempotent_and_bump_last_seen() {
+    let mut db = Db::new();
+    let s = limit("claude:five_hour", 300, "2026-01-01T10:00:00Z", Some(2350));
+    let mut tx = db
+        .store
+        .begin_source_tx(&CC, Path::new("/a.jsonl"))
+        .unwrap();
+    assert_eq!(
+        tx.insert_limit_samples(std::slice::from_ref(&s)).unwrap(),
+        1
+    );
+    tx.commit().unwrap();
+
+    let later = LimitSample {
+        observed_at: ts("2026-01-01T11:00:00Z"),
+        ..s.clone()
+    };
+    let mut tx = db
+        .store
+        .begin_source_tx(&CC, Path::new("/a.jsonl"))
+        .unwrap();
+    assert_eq!(tx.insert_limit_samples(&[s.clone(), later]).unwrap(), 0);
+    tx.commit().unwrap();
+
+    let raw = db.raw();
+    assert_eq!(count(&raw, "limit_sample"), 1);
+    let (first, last): (String, String) = raw
+        .query_row("SELECT first_seen, last_seen FROM limit_sample", [], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })
+        .unwrap();
+    assert_eq!(first, "2026-01-01T10:00:00.000000000Z");
+    assert_eq!(last, "2026-01-01T11:00:00.000000000Z");
+}
+
+#[test]
+fn limit_samples_differing_by_value_are_distinct() {
+    let mut db = Db::new();
+    let base = limit("claude:five_hour", 300, "2026-01-01T10:00:00Z", Some(2350));
+    let other_used = LimitSample {
+        used_bp: Some(4000),
+        ..base.clone()
+    };
+    let other_status = LimitSample {
+        status: LimitStatus::Rejected,
+        used_bp: None,
+        ..base.clone()
+    };
+    let mut tx = db
+        .store
+        .begin_source_tx(&CC, Path::new("/a.jsonl"))
+        .unwrap();
+    assert_eq!(
+        tx.insert_limit_samples(&[base, other_used, other_status])
+            .unwrap(),
+        3
+    );
+    tx.commit().unwrap();
+    assert_eq!(count(&db.raw(), "limit_sample"), 3);
+}
+
+#[test]
+fn reset_cursors_clears_only_one_harness() {
+    let mut db = Db::new();
+    let a = Path::new("/a.jsonl");
+    let b = Path::new("/b.jsonl");
+    for (h, p) in [(&CC, a), (&HarnessId::CODEX, b)] {
+        let mut tx = db.store.begin_source_tx(h, p).unwrap();
+        tx.save_cursor(&cursor(7), ts("2026-01-01T12:00:00Z"))
+            .unwrap();
+        tx.commit().unwrap();
+    }
+    assert_eq!(db.store.reset_cursors(&CC).unwrap(), 1);
+    assert_eq!(db.store.cursor_for(&CC, a).unwrap(), None);
+    assert_eq!(
+        db.store.cursor_for(&HarnessId::CODEX, b).unwrap(),
+        Some(cursor(7))
+    );
 }
