@@ -71,6 +71,7 @@ pub const RESUMED_ORIGINAL: &str = "3fc87bac-5bef-406a-bb3b-6447d69a519d";
 pub const RESUMED_CONTINUATION: &str = "d1774c7e-944b-47aa-8282-44b01089b283";
 pub const TOOL_HEAVY_SESSION: &str = "f001a22b-ee17-44c8-ab5f-c1ab7bd4b32b";
 pub const MULTI_MODEL_SESSION: &str = "ee7bdb9e-c647-49d2-837d-71810ebd64c7";
+pub const RATE_LIMITED_SESSION: &str = "3d9eed90-581d-4e6b-8f64-a377c3719bb6";
 
 pub const CLAUDE_GOLDEN_EVENTS: &[(&str, i64)] = &[
     (SHORT_SESSION, 1),
@@ -81,6 +82,7 @@ pub const CLAUDE_GOLDEN_EVENTS: &[(&str, i64)] = &[
     (RESUMED_CONTINUATION, 5),
     (TOOL_HEAVY_SESSION, 53),
     (MULTI_MODEL_SESSION, 6),
+    (RATE_LIMITED_SESSION, 64),
 ];
 
 pub fn claude_golden_total() -> i64 {
@@ -108,6 +110,13 @@ impl Env {
             copy_tree(&fixtures_root().join(set), &env.roots.join(set));
         }
         env
+    }
+
+    pub fn install_spool(&self, rel: &str) {
+        let src = fixtures_root().join(rel);
+        let dst = self.data.join(rel);
+        std::fs::create_dir_all(dst.parent().unwrap()).unwrap();
+        std::fs::copy(src, dst).unwrap();
     }
 
     pub fn root(&self, set: &str) -> PathBuf {

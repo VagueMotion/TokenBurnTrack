@@ -6,9 +6,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use tbt_core::jsonl::{FileCursor, JsonlLine, JsonlReader, ReadStart};
 use tbt_core::{
-    Cursor, HarnessAdapter, HarnessId, MessageKind, MessageRecord, MessageRole, PREVIEW_MAX_CHARS,
-    ParseWarning, ReadBatch, Result, SessionUpsert, SourceKind, SourceRef, Timestamp, TokenCounts,
-    UsageEvent, truncate_preview,
+    Cursor, HarnessAdapter, HarnessId, LimitSample, LimitStatus, MessageKind, MessageRecord,
+    MessageRole, PREVIEW_MAX_CHARS, ParseWarning, ReadBatch, Result, SessionUpsert, SourceKind,
+    SourceRef, Timestamp, TokenCounts, UsageEvent, truncate_preview,
 };
 
 use crate::discover;
@@ -164,6 +164,7 @@ struct Builder<'a> {
     sessions: Vec<SessionUpsert>,
     events: Vec<UsageEvent>,
     messages: Vec<MessageRecord>,
+    limits: Vec<LimitSample>,
     warnings: Vec<ParseWarning>,
     emitted: HashSet<String>,
 }
@@ -187,6 +188,7 @@ impl<'a> Builder<'a> {
             sessions: Vec::new(),
             events: Vec::new(),
             messages: Vec::new(),
+            limits: Vec::new(),
             warnings: Vec::new(),
             emitted: HashSet::new(),
         }
@@ -205,6 +207,11 @@ impl<'a> Builder<'a> {
         let Some(obj) = value.as_object() else {
             return self.warn(line, "line is not a JSON object");
         };
+        if obj.get("v").and_then(Value::as_i64) == Some(1)
+            && obj.get("at").and_then(Value::as_str).is_some()
+        {
+            return self.spool(line, obj);
+        }
         let Some(kind) = str_field(obj, "type") else {
             return self.warn(line, "line has no `type`");
         };
@@ -228,6 +235,9 @@ impl<'a> Builder<'a> {
             session,
             ts,
         };
+        if let Some(ts) = ts {
+            self.rejection(&ctx, ts);
+        }
         match kind {
             "assistant" => self.assistant(&ctx),
             "user" => self.user(&ctx),
@@ -306,6 +316,101 @@ impl<'a> Builder<'a> {
         if let Some(id) = original {
             self.sessions[session].resumed_from_ext_id = Some(id.to_owned());
         }
+    }
+
+    fn spool(&mut self, line: &JsonlLine, obj: &Map<String, Value>) {
+        let Some(at) = obj
+            .get("at")
+            .and_then(Value::as_str)
+            .and_then(|s| s.parse::<Timestamp>().ok())
+        else {
+            return self.warn(line, "spool line has no valid `at`");
+        };
+        for (key, window) in [("five_hour", 300), ("seven_day", 10080)] {
+            if let Some(w) = obj.get(key).and_then(Value::as_object) {
+                self.push_limit(
+                    at,
+                    format!("claude:{key}"),
+                    window,
+                    w,
+                    LimitStatus::Ok,
+                );
+            }
+        }
+        if let Some(spend) = obj.get("spend_limit").and_then(Value::as_object) {
+            let period = str_field(spend, "period").unwrap_or("unknown");
+            self.push_limit(
+                at,
+                format!("claude:spend_{period}"),
+                0,
+                spend,
+                LimitStatus::Ok,
+            );
+        }
+    }
+
+    fn rejection(&mut self, ctx: &Ctx<'_>, ts: Timestamp) {
+        let info = ctx
+            .obj
+            .get("quotaLimits")
+            .and_then(Value::as_object)
+            .or_else(|| {
+                ctx.obj
+                    .get("apiErrorParams")
+                    .and_then(Value::as_object)
+                    .and_then(|p| p.get("rate_limit_info"))
+                    .and_then(Value::as_object)
+            });
+        let Some(info) = info.filter(|i| str_field(i, "status") == Some("rejected")) else {
+            return;
+        };
+        let (limit_id, window) = match str_field(info, "rateLimitType") {
+            Some("five_hour") => ("claude:five_hour", 300),
+            Some("seven_day") => ("claude:seven_day", 10080),
+            _ => return,
+        };
+        let resets_at = info
+            .get("resetsAt")
+            .and_then(Value::as_i64)
+            .and_then(|s| Timestamp::from_second(s).ok())
+            .filter(|t| t.as_second() > 0);
+        self.limits.push(LimitSample {
+            limit_id: limit_id.to_owned(),
+            window_minutes: window,
+            observed_at: ts,
+            used_bp: None,
+            resets_at,
+            status: LimitStatus::Rejected,
+            plan: None,
+        });
+    }
+
+    fn push_limit(
+        &mut self,
+        observed_at: Timestamp,
+        limit_id: String,
+        window_minutes: u32,
+        obj: &Map<String, Value>,
+        status: LimitStatus,
+    ) {
+        let used_bp = obj
+            .get("used_percentage")
+            .and_then(Value::as_f64)
+            .map(|p| (p * 100.0).round().clamp(0.0, 10000.0) as u16);
+        let resets_at = obj
+            .get("resets_at")
+            .and_then(Value::as_i64)
+            .and_then(|s| Timestamp::from_second(s).ok())
+            .filter(|t| t.as_second() > 0);
+        self.limits.push(LimitSample {
+            limit_id,
+            window_minutes,
+            observed_at,
+            used_bp,
+            resets_at,
+            status,
+            plan: None,
+        });
     }
 
     fn assistant(&mut self, ctx: &Ctx<'_>) {
@@ -496,7 +601,7 @@ impl<'a> Builder<'a> {
             sessions: self.sessions,
             events: self.events,
             messages: self.messages,
-            limits: Vec::new(),
+            limits: self.limits,
             next_cursor: Cursor::from_state(&self.state)?,
             warnings: self.warnings,
         })

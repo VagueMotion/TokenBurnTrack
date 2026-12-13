@@ -9,7 +9,7 @@ use crossbeam_channel::{Receiver, Sender};
 use jiff::Timestamp;
 use tbt_core::{
     HarnessId, ParseWarning, PricedEvent, PrivacyLevel, ReadBatch, RunId, SessionId, SessionUpsert,
-    SourceRef,
+    SourceKind, SourceRef,
 };
 use tbt_pricing::PriceCatalog;
 use tbt_store::{RunStats, RunTrigger, SourceTx, Store, paths};
@@ -393,10 +393,17 @@ fn read_adapter(r: &ResolvedAdapter, db_path: &Path, tx: &Sender<Msg>) {
         Ok(s) => s,
         Err(e) => return fail(None, format!("cannot open the store: {e}")),
     };
-    let discovered = match guarded(|| r.adapter.discover(&r.roots)) {
+    let mut discovered = match guarded(|| r.adapter.discover(&r.roots)) {
         Ok(s) => s,
         Err(e) => return fail(None, format!("discover failed: {e}")),
     };
+    if r.id == HarnessId::CLAUDE_CODE {
+        let data_dir = db_path.parent().unwrap_or(Path::new("."));
+        let spool = paths::spool_path(data_dir, r.id.as_str());
+        if spool.is_file() && !discovered.iter().any(|s| s.path == spool) {
+            discovered.push(SourceRef::new(spool, SourceKind::JsonlFile));
+        }
+    }
     let known: HashSet<PathBuf> = match store.known_sources(&r.id) {
         Ok(k) => k.into_iter().collect(),
         Err(e) => return fail(None, format!("cannot list known sources: {e}")),
@@ -557,7 +564,7 @@ fn write_batch(
         sessions,
         mut events,
         messages,
-        limits: _,
+        limits,
         next_cursor,
         warnings: _,
     } = batch;
@@ -628,6 +635,7 @@ fn write_batch(
     } else {
         tx.insert_messages(&messages)?
     };
+    tx.insert_limit_samples(&limits)?;
     tx.save_cursor(&next_cursor, Timestamp::now())?;
     tx.commit()?;
     Ok((events_new, messages_new))

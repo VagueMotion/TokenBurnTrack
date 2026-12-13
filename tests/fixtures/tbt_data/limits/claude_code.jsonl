@@ -1,0 +1,4 @@
+{"at":"2026-11-23T14:00:00Z","five_hour":{"used_percentage":23.5,"resets_at":1795458600},"seven_day":{"used_percentage":41,"resets_at":1795737600},"v":1}
+{"at":"2026-11-23T15:00:00Z","five_hour":{"used_percentage":48,"resets_at":1795458600},"seven_day":{"used_percentage":41,"resets_at":1795737600},"v":1}
+{"at":"2026-11-23T16:00:00Z","five_hour":{"used_percentage":100,"resets_at":1795458600},"spend_limit":{"limit_usd":100,"period":"weekly","resets_at":1795996800,"used_percentage":12.5,"used_usd":12.5},"v":1}
+{"at":"2026-11-23T19:00:00Z","five_hour":{"used_percentage":0,"resets_at":1795476600},"seven_day":{"used_percentage":42,"resets_at":1795737600},"spend_limit":{"limit_usd":100,"period":"weekly","resets_at":1795996800,"used_percentage":13,"used_usd":13},"v":1}

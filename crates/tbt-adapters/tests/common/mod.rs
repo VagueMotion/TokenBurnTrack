@@ -62,6 +62,7 @@ pub fn merge(into: &mut ReadBatch, batch: ReadBatch) {
     into.sessions.extend(batch.sessions);
     into.events.extend(batch.events);
     into.messages.extend(batch.messages);
+    into.limits.extend(batch.limits);
     into.warnings.extend(batch.warnings);
     into.next_cursor = batch.next_cursor;
 }
@@ -108,6 +109,8 @@ pub struct Projection {
     pub messages_linked_to_events: usize,
     pub messages_with_preview: usize,
     pub tools: BTreeMap<String, usize>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub limits: Vec<String>,
     pub warnings: Vec<String>,
 }
 
@@ -233,6 +236,20 @@ impl Projection {
                 .filter(|m| m.preview.is_some())
                 .count(),
             tools,
+            limits: batch
+                .limits
+                .iter()
+                .map(|l| {
+                    format!(
+                        "{} window={}m bp={} resets={} {}",
+                        l.limit_id,
+                        l.window_minutes,
+                        l.used_bp.map_or("-".to_owned(), |b| b.to_string()),
+                        l.resets_at.map_or("-".to_owned(), |t| t.to_string()),
+                        l.status,
+                    )
+                })
+                .collect(),
             warnings: batch
                 .warnings
                 .iter()
