@@ -7,6 +7,7 @@ pub mod data;
 pub mod export;
 pub mod pages;
 pub mod palette;
+pub mod statusline;
 pub mod tray;
 pub mod ui;
 pub mod ui_state;

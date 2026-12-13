@@ -16,7 +16,7 @@ use gpui_component::h_flex;
 pub use bar::{BarChart, bar_chart};
 pub use format::ValueKind;
 pub use heatmap::{HeatMetric, HeatmapChart, heatmap_chart};
-pub use line::{LineChart, LineMode, line_chart};
+pub use line::{ChartMark, LineChart, LineMode, line_chart};
 pub use paint::{ChartTheme, Hover};
 pub use sparkline::sparkline;
 

@@ -1,5 +1,6 @@
 pub mod dashboard;
 pub mod harnesses;
+pub mod limits;
 pub mod models;
 pub mod projects;
 pub mod session_detail;
@@ -12,6 +13,7 @@ use gpui_component::IconName;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Page {
     Dashboard,
+    Limits,
     Sessions,
     Models,
     Projects,
@@ -19,8 +21,9 @@ pub enum Page {
 }
 
 impl Page {
-    pub const ALL: [Page; 5] = [
+    pub const ALL: [Page; 6] = [
         Page::Dashboard,
+        Page::Limits,
         Page::Models,
         Page::Projects,
         Page::Sessions,
@@ -30,6 +33,7 @@ impl Page {
     pub fn label(self) -> &'static str {
         match self {
             Page::Dashboard => "Dashboard",
+            Page::Limits => "Limits",
             Page::Sessions => "Sessions",
             Page::Models => "Models",
             Page::Projects => "Projects",
@@ -40,6 +44,7 @@ impl Page {
     pub fn icon(self) -> IconName {
         match self {
             Page::Dashboard => IconName::LayoutDashboard,
+            Page::Limits => IconName::Gauge,
             Page::Sessions => IconName::SquareTerminal,
             Page::Models => IconName::Bot,
             Page::Projects => IconName::Folder,
@@ -56,7 +61,12 @@ impl Page {
     pub fn uses_filters(self) -> bool {
         matches!(
             self,
-            Page::Dashboard | Page::Sessions | Page::Models | Page::Projects | Page::Settings
+            Page::Dashboard
+                | Page::Limits
+                | Page::Sessions
+                | Page::Models
+                | Page::Projects
+                | Page::Settings
         )
     }
 }

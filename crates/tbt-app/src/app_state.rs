@@ -158,6 +158,7 @@ pub enum AppStateEvent {
     DataChanged,
     OpenSession(SessionId),
     CloseSession,
+    OpenSettings,
 }
 
 #[derive(Debug, Clone)]
@@ -332,6 +333,10 @@ impl AppState {
 
     pub fn close_session(&mut self, cx: &mut Context<Self>) {
         cx.emit(AppStateEvent::CloseSession);
+    }
+
+    pub fn open_settings(&mut self, cx: &mut Context<Self>) {
+        cx.emit(AppStateEvent::OpenSettings);
     }
 
     pub fn change_harness(&mut self, id: Option<&HarnessId>, cx: &mut Context<Self>) {

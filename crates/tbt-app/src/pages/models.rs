@@ -265,6 +265,8 @@ impl ModelsData {
                 series: token_series,
                 kind: ValueKind::Tokens,
                 mode: LineMode::StackedArea,
+                fixed_max: None,
+                marks: Vec::new(),
             },
             type_totals: models
                 .iter()
