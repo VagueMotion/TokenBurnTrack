@@ -112,8 +112,8 @@ impl Env {
         env
     }
 
-    pub fn install_spool(&self, rel: &str) {
-        let src = fixtures_root().join(rel);
+    pub fn install_tbt_data(&self, rel: &str) {
+        let src = fixtures_root().join("tbt_data").join(rel);
         let dst = self.data.join(rel);
         std::fs::create_dir_all(dst.parent().unwrap()).unwrap();
         std::fs::copy(src, dst).unwrap();

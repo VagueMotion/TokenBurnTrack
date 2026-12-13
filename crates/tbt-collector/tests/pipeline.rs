@@ -15,10 +15,10 @@ fn full_run_matches_adapter_golden_counts() {
     let report = run(&collector);
 
     assert!(report.errors.is_empty(), "{:?}", report.errors);
-    assert_eq!(report.sources_scanned, 8);
-    assert_eq!(report.sources_read, 8);
+    assert_eq!(report.sources_scanned, 9);
+    assert_eq!(report.sources_read, 9);
     assert_eq!(report.events_new as i64, claude_golden_total());
-    assert_eq!(env.count("SELECT count(*) FROM usage_event"), 204);
+    assert_eq!(env.count("SELECT count(*) FROM usage_event"), 268);
 
     let expected: std::collections::BTreeMap<String, i64> = CLAUDE_GOLDEN_EVENTS
         .iter()
@@ -29,11 +29,11 @@ fn full_run_matches_adapter_golden_counts() {
     assert_eq!(
         env.count("SELECT count(*) FROM usage_event WHERE price_id IS NOT NULL")
             + env.count("SELECT count(*) FROM usage_event WHERE price_id IS NULL"),
-        204
+        268
     );
     assert_eq!(
         env.count("SELECT coalesce(sum(events),0) FROM hourly_usage"),
-        204
+        268
     );
     assert_eq!(
         env.count("SELECT count(*) FROM message WHERE preview IS NOT NULL"),
@@ -43,13 +43,13 @@ fn full_run_matches_adapter_golden_counts() {
 
     let runs = env.store().ingest_runs(5).unwrap();
     assert_eq!(runs.len(), 1);
-    assert_eq!(runs[0].stats.events_new, 204);
-    assert_eq!(runs[0].stats.sources_scanned, 8);
+    assert_eq!(runs[0].stats.events_new, 268);
+    assert_eq!(runs[0].stats.sources_scanned, 9);
     assert!(runs[0].finished_at.is_some() && runs[0].error.is_none());
 
     let finished = rx.try_recv().unwrap();
     assert_eq!(finished.run_id, report.run_id);
-    assert_eq!(finished.events_new, 204);
+    assert_eq!(finished.events_new, 268);
     assert_eq!(finished.trigger, RunTrigger::Manual);
     assert!(rx.try_recv().is_err());
 }
@@ -64,11 +64,145 @@ fn second_run_skips_unchanged_sources() {
     let again = run(&collector);
     assert_eq!(again.events_new, 0);
     assert_eq!(again.messages_new, 0);
-    assert_eq!(again.sources_scanned, 8);
-    assert_eq!(again.sources_unchanged, 8);
+    assert_eq!(again.sources_scanned, 9);
+    assert_eq!(again.sources_unchanged, 9);
     assert_eq!(again.sources_read, 0);
     assert_eq!(totals(&env.db()), before);
     assert_eq!(env.store().ingest_runs(5).unwrap().len(), 2);
+}
+
+#[test]
+fn limit_samples_from_spool_and_rejections() {
+    let env = Env::with_fixtures(&[CLAUDE_FIXTURES]);
+    env.install_tbt_data("limits/claude_code.jsonl");
+    let collector = env.claude_collector();
+    let report = run(&collector);
+
+    assert!(report.errors.is_empty(), "{:?}", report.errors);
+    assert_eq!(report.sources_scanned, 10);
+    assert_eq!(report.sources_read, 10);
+    assert_eq!(report.events_new as i64, claude_golden_total());
+
+    let db = env.db();
+    let mut stmt = db
+        .prepare(
+            "SELECT limit_id, window_minutes, resets_at, used_bp, status, first_seen, last_seen
+             FROM limit_sample ORDER BY limit_id, resets_at, used_bp",
+        )
+        .unwrap();
+    let rows: Vec<(String, i64, i64, i64, String, String, String)> = stmt
+        .query_map([], |r| {
+            Ok((
+                r.get(0)?,
+                r.get(1)?,
+                r.get(2)?,
+                r.get(3)?,
+                r.get(4)?,
+                r.get(5)?,
+                r.get(6)?,
+            ))
+        })
+        .unwrap()
+        .map(|r| r.unwrap())
+        .collect();
+    let ok = |at: &str| {
+        let ts = format!("2026-11-23T{at}.000000000Z");
+        (ts.clone(), ts)
+    };
+    let bump = |from: &str, to: &str| {
+        (
+            format!("2026-11-23T{from}.000000000Z"),
+            format!("2026-11-23T{to}.000000000Z"),
+        )
+    };
+    let expected: Vec<(String, i64, i64, i64, String, String, String)> = vec![
+        (
+            "claude:five_hour".into(),
+            300,
+            1795458600,
+            2350,
+            "ok".into(),
+            ok("14:00:00").0,
+            ok("14:00:00").1,
+        ),
+        (
+            "claude:five_hour".into(),
+            300,
+            1795458600,
+            4800,
+            "ok".into(),
+            ok("15:00:00").0,
+            ok("15:00:00").1,
+        ),
+        (
+            "claude:five_hour".into(),
+            300,
+            1795458600,
+            10000,
+            "ok".into(),
+            ok("16:00:00").0,
+            ok("16:00:00").1,
+        ),
+        (
+            "claude:five_hour".into(),
+            300,
+            1795476600,
+            0,
+            "ok".into(),
+            ok("19:00:00").0,
+            ok("19:00:00").1,
+        ),
+        (
+            "claude:five_hour".into(),
+            300,
+            1795551000,
+            -1,
+            "rejected".into(),
+            "2026-11-24T19:37:37.261000000Z".into(),
+            "2026-11-24T19:37:37.261000000Z".into(),
+        ),
+        (
+            "claude:seven_day".into(),
+            10080,
+            1795737600,
+            4100,
+            "ok".into(),
+            bump("14:00:00", "15:00:00").0,
+            bump("14:00:00", "15:00:00").1,
+        ),
+        (
+            "claude:seven_day".into(),
+            10080,
+            1795737600,
+            4200,
+            "ok".into(),
+            ok("19:00:00").0,
+            ok("19:00:00").1,
+        ),
+        (
+            "claude:spend_weekly".into(),
+            0,
+            1795996800,
+            1250,
+            "ok".into(),
+            ok("16:00:00").0,
+            ok("16:00:00").1,
+        ),
+        (
+            "claude:spend_weekly".into(),
+            0,
+            1795996800,
+            1300,
+            "ok".into(),
+            ok("19:00:00").0,
+            ok("19:00:00").1,
+        ),
+    ];
+    assert_eq!(rows, expected);
+
+    let again = run(&collector);
+    assert_eq!(again.events_new, 0);
+    assert_eq!(env.count("SELECT count(*) FROM limit_sample"), 9);
 }
 
 #[test]
@@ -221,7 +355,7 @@ fn busy_lock_skips_the_run() {
     assert!(env.store().ingest_runs(5).unwrap().is_empty());
     assert!(rx.try_recv().is_err());
     drop(lock);
-    assert_eq!(run(&collector).events_new, 204);
+    assert_eq!(run(&collector).events_new, 268);
 }
 
 struct Flaky {
@@ -269,7 +403,7 @@ fn failing_sources_do_not_abort_the_run() {
     );
     let report = run(&collector);
     assert_eq!(report.sources_failed, 2);
-    assert_eq!(report.sources_read, 6);
+    assert_eq!(report.sources_read, 7);
     assert_eq!(report.events_new as i64, claude_golden_total() - 1 - 6);
     let text = report.error_text().unwrap();
     assert!(text.contains("simulated failure") && text.contains("simulated panic"));
@@ -306,12 +440,12 @@ fn removed_sources_are_marked_missing_and_keep_their_data() {
 
     let report = run(&collector);
     assert_eq!(report.sources_missing, 1);
-    assert_eq!(report.sources_scanned, 7);
+    assert_eq!(report.sources_scanned, 8);
     assert_eq!(
         env.count("SELECT count(*) FROM source_file WHERE missing = 1"),
         1
     );
-    assert_eq!(env.count("SELECT count(*) FROM usage_event"), 204);
+    assert_eq!(env.count("SELECT count(*) FROM usage_event"), 268);
     assert_eq!(run(&collector).sources_missing, 0);
 
     std::fs::write(&short, kept).unwrap();
@@ -374,7 +508,7 @@ fn raw_json_retention_drops_old_payloads() {
     };
     let report =
         run(&env.collector_with(vec![(claude(), vec![env.root(CLAUDE_FIXTURES)])], config));
-    assert_eq!(report.raw_json_dropped, 204);
+    assert_eq!(report.raw_json_dropped, 268);
     assert_eq!(
         env.count("SELECT count(*) FROM usage_event WHERE raw_json IS NOT NULL"),
         0
@@ -397,8 +531,8 @@ fn collectors_on_separate_threads_never_ingest_twice() {
         .filter_map(RunOutcome::report)
         .map(|r| r.events_new)
         .sum();
-    assert_eq!(new, 204);
-    assert_eq!(env.count("SELECT count(*) FROM usage_event"), 204);
+    assert_eq!(new, 268);
+    assert_eq!(env.count("SELECT count(*) FROM usage_event"), 268);
 }
 
 struct HoldsBack;

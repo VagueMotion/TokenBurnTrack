@@ -45,7 +45,7 @@ pub const GENERIC_SETS: &[(&str, &str)] = &[
 
 pub const GOLDEN: &[(&str, i64)] = &[
     ("antigravity", 5),
-    ("claude_code", 204),
+    ("claude_code", 268),
     ("codex", 381),
     ("copilot_cli", 6),
     ("cursor", 3),
@@ -65,8 +65,8 @@ pub const GOLDEN: &[(&str, i64)] = &[
     ("zed", 4),
 ];
 
-pub const GOLDEN_TOTAL: u64 = 716;
-pub const SOURCES: u64 = 59;
+pub const GOLDEN_TOTAL: u64 = 780;
+pub const SOURCES: u64 = 60;
 
 pub const KNOWN_WARNINGS: &[(&str, &str, u64, &str)] = &[
     (

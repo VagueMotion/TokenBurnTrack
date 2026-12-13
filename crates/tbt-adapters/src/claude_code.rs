@@ -328,13 +328,7 @@ impl<'a> Builder<'a> {
         };
         for (key, window) in [("five_hour", 300), ("seven_day", 10080)] {
             if let Some(w) = obj.get(key).and_then(Value::as_object) {
-                self.push_limit(
-                    at,
-                    format!("claude:{key}"),
-                    window,
-                    w,
-                    LimitStatus::Ok,
-                );
+                self.push_limit(at, format!("claude:{key}"), window, w, LimitStatus::Ok);
             }
         }
         if let Some(spend) = obj.get("spend_limit").and_then(Value::as_object) {

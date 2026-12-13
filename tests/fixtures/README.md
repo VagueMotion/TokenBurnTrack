@@ -59,6 +59,7 @@ Output is byte-identical between runs.
 | `2.1.329/…-pale-fjord-8a/3fc87bac-….jsonl` + `d1774c7e-….jsonl` | 2.1.329 (+2.1.330 lines in the second) | resumed: original (50 calls) and the session that continues it (55 calls, 50 shared with the original) | 284 + 284 KB |
 | `2.1.325/…-keen-lagoon-45/f001a22b-….jsonl` | 2.1.325 | tool-heavy: 69 tool_use blocks, 53 of 69 calls (trimmed) | 284 KB |
 | `2.1.319/…-noble-orchid-25/ee7bdb9e-….jsonl` | 2.1.319 | multi-model: `claude-fable-5-2` + `claude-opus-5-5` + a `<synthetic>` API-error line; spans 2 days | 184 KB |
+| `2.1.331/…-misty-cedar-64/3d9eed90-….jsonl` | 2.1.331 | rate-limited: 64 calls; one 429 rejection carrying `quotaLimits` and `apiErrorParams.rate_limit_info` (`rateLimitType: five_hour`, `overageStatus: rejected`); has a `derived-from` line (`via: clear`) | 288 KB |
 
 Format notes:
 
@@ -96,6 +97,18 @@ Format notes:
   `sessionId` to the new session. The new file has a `derived-from` line
   (`sessions: [{type: "claude_code_session", id: <original>, via: "fork"}]`) and
   the original gets a `continued-in` line (`continuedInSessionId`).
+
+## TBT data dir (`tbt_data/`)
+
+Files TokenBurnTrack writes for itself, laid out as the daemon writes them below its
+data dir. `limits/claude_code.jsonl` is the status-line spool that
+`tbt-daemon statusline` appends to: one line per status update,
+`{"v":1,"at":"<UTC>","five_hour":{used_percentage,resets_at},"seven_day":{…},"spend_limit":{…}}`
+(`spend_limit` has `period`, `limit_usd`, `used_usd` too). Synthetic: the percentages
+and timestamps are invented. The Claude Code adapter parses spool lines into
+`LimitSample`s, and the collector reads the spool from `<data dir>/limits/`. It lives
+outside `claude_code/` on purpose: every `.jsonl` under a harness fixture set is
+discovered as a session log.
 
 ## Codex CLI (`codex/<version>/sessions/YYYY/MM/DD/rollout-<ts>-<thread-id>.jsonl`)
 

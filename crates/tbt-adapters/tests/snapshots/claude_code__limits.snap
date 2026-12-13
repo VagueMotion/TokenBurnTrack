@@ -1,0 +1,126 @@
+---
+source: crates/tbt-adapters/tests/claude_code.rs
+expression: "Projection::of(&batch)"
+---
+sessions:
+  - ext_id: 3d9eed90-581d-4e6b-8f64-a377c3719bb6
+    parent_ext_id: ~
+    resumed_from_ext_id: 26d7a0c4-2005-465d-b4eb-064b0f512067
+    project_path: /mnt/bold-juniper-8a/projects/misty-cedar-64
+    title: amet adipiscing adipiscing ipsum ex
+    git_branch: branch-181239
+    harness_version: 2.1.331
+    started_at: "2026-11-24T19:31:37.318Z"
+    ended_at: "2026-11-24T20:39:06.539Z"
+    has_baseline_hint: false
+event_count: 64
+totals:
+  (all):
+    calls: 64
+    input: 156
+    output: 27973
+    cache_write_5m: 0
+    cache_write_1h: 93677
+    cache_read: 5006058
+    reasoning: 6954
+    total: 5127864
+  anthropic/claude-opus-5-5:
+    calls: 64
+    input: 156
+    output: 27973
+    cache_write_5m: 0
+    cache_write_1h: 93677
+    cache_read: 5006058
+    reasoning: 6954
+    total: 5127864
+events:
+  - "2026-11-24T19:31:37.318Z msg_712VhINcTscMEaRdY6pyC4cO:req_471NhTXnIbM88toA5iy5UMCR claude-opus-5-5 in=2 out=190 cw5m=0 cw1h=15875 cr=23504 rs=30"
+  - "2026-11-24T19:31:41.03Z msg_994CfAMrkS9jlGydqAo4SNRK:req_363KaHFceIDuBLFpBntELQpY claude-opus-5-5 in=2 out=258 cw5m=0 cw1h=871 cr=39379 rs=0"
+  - "2026-11-24T19:31:42.089Z msg_331LaWGhjY99jd6lokYJyaP8:req_635QqBMzoEhUSgo9RaJkwkP4 claude-opus-5-5 in=2 out=182 cw5m=0 cw1h=8324 cr=40250 rs=17"
+  - "2026-11-24T19:31:49.932Z msg_666TwHQjdxqWwAmKwWSFGs0Q:req_479FyGRfaoR1uOgspw9rPLml claude-opus-5-5 in=2 out=710 cw5m=0 cw1h=1014 cr=48574 rs=9"
+  - "2026-11-24T19:32:55.835Z msg_806FqHU02pt4ti6rt0hGKaFv:req_828CzAM74aTFAGK97J8vchJF claude-opus-5-5 in=4 out=383 cw5m=0 cw1h=717 cr=49588 rs=123"
+  - "2026-11-24T19:33:38.093Z msg_227VrTW1JW4wfLMxr7P4KiGq:req_536EhQA7MHwcUOdmDOLl7QXw claude-opus-5-5 in=4 out=296 cw5m=0 cw1h=396 cr=50305 rs=146"
+  - "2026-11-24T19:33:40.159Z msg_713GcQC5RD5AdxVs255axdEB:req_200QcHV6GWSDN8UlPxgLuyoB claude-opus-5-5 in=2 out=273 cw5m=0 cw1h=387 cr=50701 rs=0"
+  - "2026-11-24T19:33:44.79Z msg_866MwFU8qq0o3VVwIqoW6JLW:req_854CsUU9bxI7e80AtzVwkO81 claude-opus-5-5 in=2 out=196 cw5m=0 cw1h=445 cr=51088 rs=61"
+  - "2026-11-24T19:33:47.02Z msg_341AkRD3yQ3qTrSJl7Uwwk39:req_992BtWV1gHCQrbfnYZnQaCHl claude-opus-5-5 in=4 out=203 cw5m=0 cw1h=571 cr=51533 rs=0"
+  - "2026-11-24T19:33:48.863Z msg_734XlNX00oc2ofk20jpZd30z:req_734EgTV03VgZCjLqNfe5PTvW claude-opus-5-5 in=2 out=217 cw5m=0 cw1h=379 cr=52104 rs=37"
+  - "2026-11-24T19:33:52.067Z msg_517GiEW5TCqpv55piymaO9LV:req_132ZrNJ9CNa88cYNQ2gdQuBv claude-opus-5-5 in=2 out=351 cw5m=0 cw1h=1653 cr=52483 rs=65"
+  - "2026-11-24T19:33:54.341Z msg_947KoXA9Zgn0KgCpypMsXuSr:req_918RbLC1YyW8j6RruVpJdAxI claude-opus-5-5 in=2 out=37 cw5m=0 cw1h=525 cr=54136 rs=0"
+  - "2026-11-24T19:35:51.889Z msg_612UbBBH84RbAyrXONWsJMUH:req_025VzZVB8gnOBPFs58PUa8fe claude-opus-5-5 in=4 out=211 cw5m=0 cw1h=415 cr=54661 rs=0"
+  - "2026-11-24T19:35:55.014Z msg_347MpSHFO2AnqvOzoMOmIsxN:req_153ZgGWNZxNLNG3gu0SX4kHo claude-opus-5-5 in=2 out=387 cw5m=0 cw1h=358 cr=55076 rs=142"
+  - "2026-11-24T19:35:58.529Z msg_163IqOCNwt4orwrJqPXLqpA8:req_287PuNOUvrBgscvgDlocg68W claude-opus-5-5 in=2 out=185 cw5m=0 cw1h=559 cr=55434 rs=14"
+  - "2026-11-24T19:37:30.028Z msg_268BfESJKpxqDuxOkwmNqYt4:req_359GqYELJJFQKcVKjJndvcjW claude-opus-5-5 in=4 out=398 cw5m=0 cw1h=560 cr=55993 rs=63"
+  - "2026-11-24T19:37:35.974Z msg_632UlQMUj9sXTL0NpRQQcO6L:req_180GxCWPvagoow4gtr1Koorq claude-opus-5-5 in=2 out=399 cw5m=0 cw1h=1204 cr=56553 rs=133"
+  - "2026-11-24T20:11:41.164Z msg_463KgWMjWyhnB0lZrb3TQqkU:req_886ZvCLoEqoRBul8SvGdRc6c claude-opus-5-5 in=4 out=785 cw5m=0 cw1h=495 cr=57757 rs=145"
+  - "2026-11-24T20:12:13.479Z msg_963LuHOhJf8laEzqyxpsjKRG:req_881XlAJkTTyC0hBIHg9nIQzI claude-opus-5-5 in=2 out=769 cw5m=0 cw1h=2625 cr=58252 rs=333"
+  - "2026-11-24T20:17:34.758Z msg_835YfFYQx10sBZukqhIV4JWJ:req_510LvDGNfcWGw1v22DRURznG claude-opus-5-5 in=4 out=408 cw5m=0 cw1h=778 cr=60877 rs=125"
+  - "2026-11-24T20:19:04.425Z msg_517TuHHLIE5HrRC3hd5Y2ygI:req_106DvDONLUbOx2FztuRlqpYV claude-opus-5-5 in=4 out=383 cw5m=0 cw1h=448 cr=61655 rs=125"
+  - "2026-11-24T20:19:12.442Z msg_965CyWLHKZae7YieC7WeIBJB:req_612EvZLYJPYZoZFIR6lPpfYB claude-opus-5-5 in=2 out=791 cw5m=0 cw1h=2279 cr=62103 rs=417"
+  - "2026-11-24T20:19:16.617Z msg_726IhCQM3h7ddjCyRCAd6Whv:req_127ZlDJM9S6P4pXtttuujfxh claude-opus-5-5 in=2 out=239 cw5m=0 cw1h=1898 cr=64382 rs=0"
+  - "2026-11-24T20:19:18.855Z msg_483GzKUESPRUkWo0dL4ZngKT:req_452NgFERH44HRoRthMSQwvD9 claude-opus-5-5 in=2 out=273 cw5m=0 cw1h=1824 cr=66280 rs=76"
+  - "2026-11-24T20:19:21.649Z msg_218TmTKSTKyvxGXpvRloJZq1:req_822VqRZALN2emj8NwQTuuMm0 claude-opus-5-5 in=2 out=155 cw5m=0 cw1h=525 cr=68104 rs=0"
+  - "2026-11-24T20:19:31.076Z msg_549DzUORoT1vks3j0O3fJolg:req_326LnDOPh8StxMI8ncCSf19h claude-opus-5-5 in=2 out=972 cw5m=0 cw1h=3088 cr=68629 rs=629"
+  - "2026-11-24T20:19:35.781Z msg_588XnCSGFtQvenEwbDN6DdIn:req_279KjNTTCcohMtrK8BcD8jJ6 claude-opus-5-5 in=2 out=487 cw5m=0 cw1h=1659 cr=71717 rs=308"
+  - "2026-11-24T20:19:37.876Z msg_546EpCGWl0zXLhSE2uEqvXQ0:req_080CfUSTjcfCgmgbn0Zlu4Qq claude-opus-5-5 in=2 out=929 cw5m=0 cw1h=951 cr=73376 rs=0"
+  - "2026-11-24T20:19:45.404Z msg_781RdDEvPllzyP5JeCJyuR74:req_055YcAHnDttoOFcH9vamUrLd claude-opus-5-5 in=2 out=635 cw5m=0 cw1h=995 cr=74327 rs=51"
+  - "2026-11-24T20:19:51.06Z msg_752LqTKosXHABgCbHamy6wDG:req_385FnCIol4uGEzdvnOB5cZjP claude-opus-5-5 in=2 out=461 cw5m=0 cw1h=1674 cr=75322 rs=70"
+  - "2026-11-24T20:19:57.091Z msg_736FwWNg85eTSyvoSEkZR2SM:req_125EcUDgbwfPm5wDqsWMUwlD claude-opus-5-5 in=2 out=395 cw5m=0 cw1h=3341 cr=76996 rs=0"
+  - "2026-11-24T20:19:58.917Z msg_861UmORmKcspZMbNzUoj5ibC:req_782CuXMdTe2KO0RtxxHKAQHy claude-opus-5-5 in=2 out=1206 cw5m=0 cw1h=450 cr=80337 rs=66"
+  - "2026-11-24T20:26:00.774Z msg_815WqVN4dxuD1GRqZXqhb0kr:req_984FlZO8r0kmBa2gMFiYJqmK claude-opus-5-5 in=2 out=494 cw5m=0 cw1h=1677 cr=80787 rs=133"
+  - "2026-11-24T20:30:30.157Z msg_421IzJFWj9XUpeiM7RreFALk:req_549YmPUFafbdtnNjSvceW69Q claude-opus-5-5 in=2 out=432 cw5m=0 cw1h=2308 cr=82464 rs=206"
+  - "2026-11-24T20:30:34.968Z msg_674PuMMJ40yXzsKIn1CeR4C8:req_115LoNMU7bEAbem1xBXyB15o claude-opus-5-5 in=2 out=763 cw5m=0 cw1h=658 cr=84772 rs=159"
+  - "2026-11-24T20:30:43.223Z msg_262KjLRPZHtpCzYcaskydj4H:req_921EuWLCTVv1kgc1Yg4mBzBO claude-opus-5-5 in=2 out=644 cw5m=0 cw1h=1723 cr=85430 rs=0"
+  - "2026-11-24T20:30:48.781Z msg_684LgQQMcbn3kvHLDYdQsChs:req_390SxPQQobXXp2wPGw3vBs42 claude-opus-5-5 in=2 out=436 cw5m=0 cw1h=941 cr=87153 rs=300"
+  - "2026-11-24T20:30:50.314Z msg_898OkWDYG69qfX5dI9eQZyD4:req_442KaDPPOzfGEG6mVB9M1S5f claude-opus-5-5 in=4 out=58 cw5m=0 cw1h=755 cr=88094 rs=0"
+  - "2026-11-24T20:30:51.831Z msg_691VkVXAE3u1XHAMRazsCy90:req_863RnIQYZuUnBk3DleMwhtnn claude-opus-5-5 in=2 out=135 cw5m=0 cw1h=335 cr=88849 rs=0"
+  - "2026-11-24T20:30:55.656Z msg_653RuWWIl63Sx1DYryzNLM3R:req_215StGKFb1rzUgTdTzGa8V9g claude-opus-5-5 in=2 out=47 cw5m=0 cw1h=150 cr=89184 rs=0"
+  - "2026-11-24T20:31:15.808Z msg_263MiUTD4f1YAZ784jwBcFBK:req_737YnTXV1V0WZrDDkP7ksg72 claude-opus-5-5 in=4 out=148 cw5m=0 cw1h=418 cr=89334 rs=0"
+  - "2026-11-24T20:31:18.438Z msg_671OaDLESDY9pwR33RHdzDK8:req_466QkAANVUXwFnPv73Vcpq9D claude-opus-5-5 in=2 out=373 cw5m=0 cw1h=6728 cr=89752 rs=157"
+  - "2026-11-24T20:31:21.573Z msg_420GiQFSzF7gH50wOhDvGIXg:req_526PmFNOt0GGOCso6XwBFYwa claude-opus-5-5 in=2 out=334 cw5m=0 cw1h=457 cr=96480 rs=41"
+  - "2026-11-24T20:31:24.436Z msg_095ZoLDOmDAcQUVCZ05zTjsV:req_146LlPPXmNxc6ezYo66uoga0 claude-opus-5-5 in=2 out=40 cw5m=0 cw1h=504 cr=96937 rs=0"
+  - "2026-11-24T20:32:01.136Z msg_216LiOSCTskeJxgYdN9vXKOt:req_557IsCETZhjmEtvHO3KDJAvk claude-opus-5-5 in=4 out=163 cw5m=0 cw1h=409 cr=97441 rs=0"
+  - "2026-11-24T20:32:02.964Z msg_298UsBEDkmcsl8ljflMKN4Xa:req_943AeSOLcLndMqdcwnRgNCz7 claude-opus-5-5 in=2 out=354 cw5m=0 cw1h=1095 cr=97850 rs=92"
+  - "2026-11-24T20:32:06.823Z msg_904SmVGRwdTSqgdXHBwFZmpC:req_797FtYXIxdqX6f7n1hfJjbR2 claude-opus-5-5 in=2 out=457 cw5m=0 cw1h=446 cr=98945 rs=101"
+  - "2026-11-24T20:32:09.468Z msg_433SqOOKICNADd0nKZtAFStz:req_279SbSUVK3TlGMi7eAVAb0u8 claude-opus-5-5 in=2 out=31 cw5m=0 cw1h=629 cr=99391 rs=0"
+  - "2026-11-24T20:33:02.427Z msg_834ScTMuaQY3jOq2eUUTgOJV:req_298MfDKwkD7EZQQwMJn2j4We claude-opus-5-5 in=4 out=195 cw5m=0 cw1h=411 cr=100020 rs=0"
+  - "2026-11-24T20:33:04.35Z msg_942UrZNqQk5C82TYBv8CpUXe:req_001PpZNsEiBurP0DPybSzpIE claude-opus-5-5 in=2 out=292 cw5m=0 cw1h=244 cr=100431 rs=0"
+  - "2026-11-24T20:33:07.095Z msg_300TbBLdFG9nyQFR3SG4ku5S:req_070XmBMoFFLuiiiTb8cB1sje claude-opus-5-5 in=2 out=62 cw5m=0 cw1h=460 cr=100675 rs=0"
+  - "2026-11-24T20:36:21.115Z msg_935VrPGlGnzXCaizSBRh6qcL:req_319HqZWkYo2pTd1NV3TwJR3A claude-opus-5-5 in=4 out=786 cw5m=0 cw1h=442 cr=101135 rs=268"
+  - "2026-11-24T20:36:35.372Z msg_969HgZUozfSOw7cjdIC6p5sH:req_587NhBAxcWwIZdUUJ8kjSE5p claude-opus-5-5 in=2 out=281 cw5m=0 cw1h=1667 cr=101577 rs=78"
+  - "2026-11-24T20:36:37.827Z msg_888MtHYdiacVi2uZYMRNjyAI:req_423ObELghm7jlClHSbLqhlpr claude-opus-5-5 in=2 out=482 cw5m=0 cw1h=331 cr=103244 rs=58"
+  - "2026-11-24T20:36:47.934Z msg_324YpSNvVgmAuTt3ScY9rort:req_439BiJZpJtGLGEr1s7pLvp2k claude-opus-5-5 in=2 out=662 cw5m=0 cw1h=754 cr=103575 rs=0"
+  - "2026-11-24T20:36:49.941Z msg_230GqIDoiUGy9oTnQ1FRESdD:req_182RaDIhdD0VPgI964t3XpdF claude-opus-5-5 in=2 out=89 cw5m=0 cw1h=698 cr=104329 rs=0"
+  - "2026-11-24T20:36:51.831Z msg_349TuKHcpLmbZ5flx7q5tB69:req_456PqQEaq6ApDOfG2KVbqxqm claude-opus-5-5 in=2 out=32 cw5m=0 cw1h=126 cr=105027 rs=0"
+  - "2026-11-24T20:38:14.962Z msg_524SbYDgy3vWBEn0lSASC6o6:req_250CzZGaie8833taBn5XXQR6 claude-opus-5-5 in=4 out=974 cw5m=0 cw1h=2362 cr=105153 rs=436"
+  - "2026-11-24T20:38:21.709Z msg_348MyZPbVYaPXenRWy27locT:req_315UkVIiL3ONGkgU5XzzKDdn claude-opus-5-5 in=2 out=222 cw5m=0 cw1h=1971 cr=107515 rs=0"
+  - "2026-11-24T20:38:28.649Z msg_893ZeTFth0rubqoCKFG3KvrH:req_241TtPAljujouz0vYYQLQsBf claude-opus-5-5 in=2 out=898 cw5m=0 cw1h=708 cr=109486 rs=484"
+  - "2026-11-24T20:38:33.756Z msg_796XbDT2M5zDBp3WivH5nKIQ:req_132JwYA7GbWQsE5QyVXBRT5f claude-opus-5-5 in=2 out=394 cw5m=0 cw1h=1696 cr=110194 rs=220"
+  - "2026-11-24T20:38:44.778Z msg_381EvXK6gI5NvZBKYKDJz1fB:req_992VxMF3s97azbUSeR41QvTc claude-opus-5-5 in=2 out=1145 cw5m=0 cw1h=500 cr=111890 rs=875"
+  - "2026-11-24T20:38:58.245Z msg_438OrHM8HCOcFmRKcffddgia:req_251DrDA1M2DaWKxMRoOPv0WR claude-opus-5-5 in=2 out=1722 cw5m=0 cw1h=2688 cr=112390 rs=0"
+  - "2026-11-24T20:39:01.022Z msg_218EfYQ2ASlbDcJkCENo03D7:req_467UqCQ6K6P1psWRALnDwjOr claude-opus-5-5 in=2 out=1064 cw5m=0 cw1h=2103 cr=115078 rs=161"
+message_count: 138
+messages_by_kind:
+  assistant/text: 35
+  assistant/thinking: 47
+  assistant/tool_use: 56
+messages_linked_to_events: 137
+messages_with_preview: 99
+tools:
+  tool_use/Bash: 49
+  tool_use/Edit: 2
+  tool_use/Read: 2
+  tool_use/Skill: 1
+  tool_use/TaskStop: 1
+  tool_use/ToolSearch: 1
+limits:
+  - "claude:five_hour window=300m bp=- resets=2026-11-24T20:10:00Z rejected"
+  - "claude:five_hour window=300m bp=2350 resets=2026-11-23T18:30:00Z ok"
+  - "claude:seven_day window=10080m bp=4100 resets=2026-11-27T00:00:00Z ok"
+  - "claude:five_hour window=300m bp=4800 resets=2026-11-23T18:30:00Z ok"
+  - "claude:seven_day window=10080m bp=4100 resets=2026-11-27T00:00:00Z ok"
+  - "claude:five_hour window=300m bp=10000 resets=2026-11-23T18:30:00Z ok"
+  - "claude:spend_weekly window=0m bp=1250 resets=2026-11-30T00:00:00Z ok"
+  - "claude:five_hour window=300m bp=0 resets=2026-11-23T23:30:00Z ok"
+  - "claude:seven_day window=10080m bp=4200 resets=2026-11-27T00:00:00Z ok"
+  - "claude:spend_weekly window=0m bp=1300 resets=2026-11-30T00:00:00Z ok"
+warnings: []
