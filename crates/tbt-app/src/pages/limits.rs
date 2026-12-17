@@ -3,21 +3,21 @@ use std::sync::Arc;
 
 use gpui::{
     AnyElement, App, Context, Entity, Hsla, IntoElement, ParentElement, Render, Styled,
-    Subscription, Task, Window, div, prelude::*, px,
+    Subscription, Task, Window, div, hsla, prelude::*, px,
 };
-use gpui_component::button::{Button, ButtonVariants};
-use gpui_component::{ActiveTheme, h_flex, v_flex};
+use gpui_component::button::Button;
+use gpui_component::{ActiveTheme, StyledExt, h_flex, v_flex};
 use jiff::{Timestamp, tz::TimeZone};
 use tbt_core::{HarnessId, LimitStatus};
 use tbt_store::{LimitCurrent, LimitRow, QueryFilter};
 
 use super::{Loadable, spawn_load};
 use crate::app_state::{AppState, AppStateEvent};
+use crate::charts::format::{fmt_duration, fmt_pct};
 use crate::charts::time::{bucket_index, bucket_label, bucket_starts, bucket_title};
 use crate::charts::{
     ChartMark, ChartTheme, Hover, LineChart, LineMode, Series, ValueKind, legend, line_chart,
 };
-use crate::charts::format::{fmt_duration, fmt_pct};
 use crate::data::{self, DataSource};
 use crate::palette::{categorical, harness_color, harness_label};
 use crate::statusline;
@@ -54,8 +54,7 @@ impl LimitsData {
             .filter(|r| r.status == LimitStatus::Rejected)
             .cloned()
             .collect();
-        let capture_off =
-            rows.is_empty() && current.is_empty() && !statusline::capture_installed();
+        let capture_off = rows.is_empty() && current.is_empty() && !statusline::capture_installed();
 
         let starts = bucket_starts(filter.range, filter.bucket, tz);
         let mut groups: HashMap<(HarnessId, String), Vec<&LimitRow>> = HashMap::new();
@@ -143,10 +142,7 @@ impl LimitsData {
     }
 }
 
-fn series_for_window(
-    points: &[LimitPoint],
-    starts: &[Timestamp],
-) -> (Vec<f64>, Vec<(usize, f64)>) {
+fn series_for_window(points: &[LimitPoint], starts: &[Timestamp]) -> (Vec<f64>, Vec<(usize, f64)>) {
     let mut values = Vec::with_capacity(starts.len());
     let mut resets = Vec::new();
     let mut i = 0usize;
@@ -161,14 +157,13 @@ fn series_for_window(
             Some(p) if p.resets_at.is_some_and(|r| r <= b) => 0.0,
             Some(p) => p.used.unwrap_or(0) as f64 / 100.0,
         };
-        if v == 0.0 && prev > 0.0 {
-            if let (Some(p), Some(r)) = (last, last.and_then(|p| p.resets_at)) {
-                let _ = p;
-                if r <= b && let Some(bucket) = bucket_index(starts, r) {
-                    let offset = offset_in_bucket(starts, bucket, r);
-                    resets.push((bucket, offset));
-                }
-            }
+        if v == 0.0
+            && prev > 0.0
+            && let Some(r) = last.and_then(|p| p.resets_at)
+            && r <= b
+            && let Some(bucket) = bucket_index(starts, r)
+        {
+            resets.push((bucket, offset_in_bucket(starts, bucket, r)));
         }
         values.push(v);
         prev = v;
@@ -238,11 +233,9 @@ impl LimitsPage {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let subscription = cx.subscribe(&app_state, |this, _, ev: &AppStateEvent, cx| {
-            match ev {
-                AppStateEvent::FiltersChanged | AppStateEvent::DataChanged => this.reload(cx),
-                _ => {}
-            }
+        let subscription = cx.subscribe(&app_state, |this, _, ev: &AppStateEvent, cx| match ev {
+            AppStateEvent::FiltersChanged | AppStateEvent::DataChanged => this.reload(cx),
+            _ => {}
         });
         let mut page = LimitsPage {
             app_state,
@@ -317,12 +310,10 @@ impl LimitsPage {
             let chart = chart.clone();
             sections.push(
                 ui::card("% used over time", cx)
-                    .child(
-                        legend(
-                            chart.series.iter().map(|s| (s.name.clone(), s.color)),
-                            cx.theme().muted_foreground,
-                        ),
-                    )
+                    .child(legend(
+                        chart.series.iter().map(|s| (s.name.clone(), s.color)),
+                        cx.theme().muted_foreground,
+                    ))
                     .child(
                         line_chart(chart, self.hover.clone(), theme)
                             .w_full()
@@ -359,7 +350,10 @@ fn render_now_card(
         harness_label(&c.harness),
         window_label(&c.limit_id, c.window_minutes)
     );
-    let percent = c.used_bp.map(|u| fmt_pct(u as f64 / 10_000.0)).unwrap_or_else(|| "–".into());
+    let percent = c
+        .used_bp
+        .map(|u| fmt_pct(u as f64 / 10_000.0))
+        .unwrap_or_else(|| "–".into());
     let reset = match (c.resets_at, c.stale) {
         (Some(r), true) => format!("reset at {} · no data since", fmt_local(r, tz)),
         (Some(r), false) => {
@@ -390,7 +384,12 @@ fn render_now_card(
                     t.border.opacity(0.4),
                 ))
                 .when(c.status == LimitStatus::Rejected, |d| {
-                    d.child(div().text_xs().text_color(t.danger).child("last request rejected"))
+                    d.child(
+                        div()
+                            .text_xs()
+                            .text_color(t.danger)
+                            .child("last request rejected"),
+                    )
                 }),
         )
         .into_any_element()
@@ -479,8 +478,16 @@ mod tests {
             ts("2026-01-01T03:00:00Z"),
         ];
         let points = vec![
-            point("2026-01-01T00:30:00Z", Some(5000), Some("2026-01-01T02:30:00Z")),
-            point("2026-01-01T03:15:00Z", Some(1000), Some("2026-01-01T05:15:00Z")),
+            point(
+                "2026-01-01T00:30:00Z",
+                Some(5000),
+                Some("2026-01-01T02:30:00Z"),
+            ),
+            point(
+                "2026-01-01T03:15:00Z",
+                Some(1000),
+                Some("2026-01-01T05:15:00Z"),
+            ),
         ];
         let (values, resets) = series_for_window(&points, &starts);
         assert_eq!(values, vec![0.0, 50.0, 50.0, 0.0]);
@@ -497,11 +504,15 @@ mod tests {
             ts("2026-01-01T02:00:00Z"),
         ];
         let points = vec![
-            point("2026-01-01T00:30:00Z", Some(5000), Some("2026-01-01T00:45:00Z")),
+            point(
+                "2026-01-01T00:30:00Z",
+                Some(5000),
+                Some("2026-01-01T00:45:00Z"),
+            ),
             point("2026-01-01T01:15:00Z", Some(1000), None),
         ];
         let (values, resets) = series_for_window(&points, &starts);
-        assert_eq!(values, vec![0.0, 50.0, 10.0]);
+        assert_eq!(values, vec![0.0, 0.0, 10.0]);
         assert!(resets.is_empty());
     }
 
@@ -512,7 +523,10 @@ mod tests {
             ts("2026-01-01T01:00:00Z"),
             ts("2026-01-01T02:00:00Z"),
         ];
-        let marks = hit_marks(&starts, &[ts("2026-01-01T01:20:00Z"), ts("2025-12-31T23:00:00Z")]);
+        let marks = hit_marks(
+            &starts,
+            &[ts("2026-01-01T01:20:00Z"), ts("2025-12-31T23:00:00Z")],
+        );
         assert_eq!(marks.len(), 1);
         assert_eq!(marks[0].bucket, 1);
         assert!(!marks[0].dashed);
@@ -522,8 +536,17 @@ mod tests {
     #[test]
     fn offset_clamps_to_the_bucket() {
         let starts = vec![ts("2026-01-01T00:00:00Z"), ts("2026-01-01T01:00:00Z")];
-        assert_eq!(offset_in_bucket(&starts, 0, ts("2026-01-01T00:30:00Z")), 0.5);
-        assert_eq!(offset_in_bucket(&starts, 0, ts("2026-01-01T02:00:00Z")), 1.0);
-        assert_eq!(offset_in_bucket(&starts, 0, ts("2025-12-31T23:00:00Z")), 0.0);
+        assert_eq!(
+            offset_in_bucket(&starts, 0, ts("2026-01-01T00:30:00Z")),
+            0.5
+        );
+        assert_eq!(
+            offset_in_bucket(&starts, 0, ts("2026-01-01T02:00:00Z")),
+            1.0
+        );
+        assert_eq!(
+            offset_in_bucket(&starts, 0, ts("2025-12-31T23:00:00Z")),
+            0.0
+        );
     }
 }

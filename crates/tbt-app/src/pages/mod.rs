@@ -44,7 +44,7 @@ impl Page {
     pub fn icon(self) -> IconName {
         match self {
             Page::Dashboard => IconName::LayoutDashboard,
-            Page::Limits => IconName::Gauge,
+            Page::Limits => IconName::ChartPie,
             Page::Sessions => IconName::SquareTerminal,
             Page::Models => IconName::Bot,
             Page::Projects => IconName::Folder,

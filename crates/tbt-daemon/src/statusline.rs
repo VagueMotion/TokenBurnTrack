@@ -120,8 +120,7 @@ fn capture_line(input: &[u8], spool: &Path, last: &Path) -> anyhow::Result<()> {
         .create(true)
         .open(spool)
         .with_context(|| format!("cannot open {}", spool.display()))?;
-    file.write_all(text.as_bytes())
-        .and_then(|_| file.write_all(b"\n"))
+    file.write_all(format!("{text}\n").as_bytes())
         .with_context(|| format!("cannot append to {}", spool.display()))?;
     std::fs::write(last, serde_json::to_string(windows)?)
         .with_context(|| format!("cannot write {}", last.display()))?;
@@ -228,6 +227,11 @@ fn install_into(
         None => Map::new(),
     };
     let previous = settings.get("statusLine").cloned();
+    let reinstall = previous
+        .as_ref()
+        .and_then(|entry| entry.get("command"))
+        .and_then(Value::as_str)
+        == Some(command);
     let mut entry = match settings.get("statusLine") {
         Some(Value::Object(object)) => object.clone(),
         Some(_) => bail!(
@@ -246,7 +250,7 @@ fn install_into(
 
     if dry_run {
         writeln!(out, "dry run: nothing is written")?;
-        if existing.is_some() {
+        if existing.is_some() && !reinstall {
             writeln!(
                 out,
                 "backup {} to {}",
@@ -256,18 +260,22 @@ fn install_into(
         }
         writeln!(out, "write {}", settings_path.display())?;
         indent(out, &contents)?;
-        writeln!(out, "write {}", prev_path.display())?;
-        indent(out, &prev_contents)?;
+        if !reinstall {
+            writeln!(out, "write {}", prev_path.display())?;
+            indent(out, &prev_contents)?;
+        }
         return Ok(());
     }
 
-    if let Some(text) = &existing {
+    if let Some(text) = existing.as_ref().filter(|_| !reinstall) {
         std::fs::write(&backup_path, text)
             .with_context(|| format!("cannot write {}", backup_path.display()))?;
     }
     std::fs::create_dir_all(config_dir)
         .with_context(|| format!("cannot create {}", config_dir.display()))?;
-    write_atomic(&prev_path, &prev_contents)?;
+    if !reinstall {
+        write_atomic(&prev_path, &prev_contents)?;
+    }
     std::fs::create_dir_all(&claude_dir)
         .with_context(|| format!("cannot create {}", claude_dir.display()))?;
     write_atomic(&settings_path, &contents)?;
@@ -609,6 +617,33 @@ mod tests {
         assert_eq!(
             std::fs::read_to_string(home.path().join(".claude").join("settings.json.bak")).unwrap(),
             r#"{"theme":"dark","statusLine":{"type":"command","command":"orca"}}"#
+        );
+    }
+
+    #[test]
+    fn install_twice_keeps_the_saved_statusline_and_backup() {
+        let home = TempDir::new().unwrap();
+        let config = TempDir::new().unwrap();
+        let original = r#"{"statusLine":{"type":"command","command":"orca"}}"#;
+        std::fs::create_dir_all(home.path().join(".claude")).unwrap();
+        std::fs::write(home.path().join(".claude").join("settings.json"), original).unwrap();
+        for _ in 0..2 {
+            install_into(
+                home.path(),
+                config.path(),
+                "tbt statusline",
+                false,
+                &mut Vec::new(),
+            )
+            .unwrap();
+        }
+        let prev: Value =
+            serde_json::from_str(&std::fs::read_to_string(config.path().join(PREV_FILE)).unwrap())
+                .unwrap();
+        assert_eq!(prev, json!({"type": "command", "command": "orca"}));
+        assert_eq!(
+            std::fs::read_to_string(home.path().join(".claude").join("settings.json.bak")).unwrap(),
+            original
         );
     }
 

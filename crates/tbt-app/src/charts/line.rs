@@ -145,7 +145,7 @@ fn paint(
             continue;
         }
         let (bx, bw) = layout.x.band(mark.bucket);
-        let x = bx + (mark.offset.clamp(0.0, 1.0) * bw);
+        let x = bx + (mark.offset.clamp(0.0, 1.0) as f32 * bw);
         if mark.dashed {
             let mut dash = PathBuilder::stroke(px(1.));
             let mut y = layout.plot.y;

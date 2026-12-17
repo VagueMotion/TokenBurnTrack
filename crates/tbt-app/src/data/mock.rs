@@ -836,7 +836,9 @@ impl DataSource for MockData {
             rows.extend(
                 l.rows
                     .iter()
-                    .filter(|r| r.last_seen >= filter.range.start && r.first_seen < filter.range.end)
+                    .filter(|r| {
+                        r.last_seen >= filter.range.start && r.first_seen < filter.range.end
+                    })
                     .cloned(),
             );
         }
@@ -899,7 +901,10 @@ mod tests {
             b.cost_buckets(&f, BucketGroup::Harness).unwrap()
         );
         assert_eq!(a.limit_series(&f).unwrap(), b.limit_series(&f).unwrap());
-        assert_eq!(a.limit_current(now()).unwrap(), b.limit_current(now()).unwrap());
+        assert_eq!(
+            a.limit_current(now()).unwrap(),
+            b.limit_current(now()).unwrap()
+        );
         let c = MockData::new(8, now());
         assert_ne!(a.kpi_summary(&f).unwrap(), c.kpi_summary(&f).unwrap());
     }
