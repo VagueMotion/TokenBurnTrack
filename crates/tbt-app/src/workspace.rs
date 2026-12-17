@@ -21,6 +21,7 @@ use crate::collector_bridge::{CollectorBridge, SyncSource};
 use crate::data::DataSource;
 use crate::pages::Page;
 use crate::pages::dashboard::{DashboardPage, Metric};
+use crate::pages::limits::LimitsPage;
 use crate::pages::models::ModelsPage;
 use crate::pages::projects::ProjectsPage;
 use crate::pages::session_detail::SessionDetailPage;
@@ -208,6 +209,11 @@ impl Workspace {
                     this.detail = None;
                     cx.notify();
                 }
+                AppStateEvent::OpenSettings => {
+                    this.page = Page::Settings;
+                    this.detail = None;
+                    cx.notify();
+                }
                 _ => {}
             },
         )
@@ -282,6 +288,7 @@ impl Workspace {
                 self.dashboard = Some(page.clone());
                 page.into()
             }
+            Page::Limits => cx.new(|cx| LimitsPage::new(s, d, window, cx)).into(),
             Page::Sessions => cx.new(|cx| SessionsPage::new(s, d, window, cx)).into(),
             Page::Models => cx.new(|cx| ModelsPage::new(s, d, window, cx)).into(),
             Page::Projects => {

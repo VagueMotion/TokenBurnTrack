@@ -119,6 +119,9 @@ builds are in [docs/install.md](docs/install.md). Settings are in
 
 - **Incremental, idempotent collection.** Each run reads only what is new, a re-run
   never counts anything twice, and a machine that slept catches up on the next run.
+- **Usage limits.** The 5-hour and weekly limits of Claude Code and Codex, over time,
+  with the requests that hit them. Claude Code needs a one-time opt-in that adds
+  TokenBurnTrack to its status line (see [docs/harnesses.md](docs/harnesses.md#usage-limits)).
 - **Session linking.** Resumed and forked sessions are linked instead of double counted;
   subagent runs are linked to the session that started them.
 - **Worktree projects.** Sessions run in a git worktree count toward the main checkout's

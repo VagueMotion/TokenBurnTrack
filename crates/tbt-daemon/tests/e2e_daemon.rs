@@ -5,11 +5,11 @@ use std::time::{Duration, SystemTime};
 
 use tbt_collector::{CollectorLock, LockAttempt};
 
-const SOURCES: u64 = 52;
-const EVENTS: i64 = 704;
+const SOURCES: u64 = 53;
+const EVENTS: i64 = 768;
 const GOLDEN: &[(&str, i64)] = &[
     ("antigravity", 5),
-    ("claude_code", 204),
+    ("claude_code", 268),
     ("codex", 381),
     ("copilot_cli", 6),
     ("cursor", 3),

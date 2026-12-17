@@ -5,6 +5,7 @@ use tbt_core::sandbox::{self, XdgDir};
 pub const DATA_DIR_ENV: &str = "TBT_DATA_DIR";
 pub const DB_FILE: &str = "tbt.sqlite";
 pub const APP_DIR: &str = "tokenburntrack";
+pub const LIMITS_DIR: &str = "limits";
 
 pub fn default_data_dir() -> Option<PathBuf> {
     if let Some(dir) = std::env::var_os(DATA_DIR_ENV).filter(|v| !v.is_empty()) {
@@ -29,4 +30,16 @@ pub fn app_dir(dir: XdgDir) -> Option<PathBuf> {
 
 pub fn db_path(data_dir: &std::path::Path) -> PathBuf {
     data_dir.join(DB_FILE)
+}
+
+pub fn limits_dir(data_dir: &std::path::Path) -> PathBuf {
+    data_dir.join(LIMITS_DIR)
+}
+
+pub fn spool_path(data_dir: &std::path::Path, harness: &str) -> PathBuf {
+    limits_dir(data_dir).join(format!("{harness}.jsonl"))
+}
+
+pub fn spool_last_path(data_dir: &std::path::Path, harness: &str) -> PathBuf {
+    limits_dir(data_dir).join(format!("{harness}.last"))
 }

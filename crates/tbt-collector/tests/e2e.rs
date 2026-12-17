@@ -54,11 +54,16 @@ fn backfill_then_hourly_reruns_with_the_builtin_registry() {
         "every built-in harness model except local OpenCode ones has a bundled price"
     );
 
+    let limits_sql = "SELECT count(DISTINCT harness_id || limit_id) FROM limit_sample";
+    assert_eq!(w.env.count(limits_sql), 3);
+    let limit_rows = w.env.count("SELECT count(*) FROM limit_sample");
+
     let before = totals(&w.db());
     for _ in 0..3 {
         assert_quiet_rerun(&run_as(&collector, RunTrigger::Hourly));
     }
     assert_eq!(totals(&w.db()), before);
+    assert_eq!(w.env.count("SELECT count(*) FROM limit_sample"), limit_rows);
     w.assert_consistent();
 
     let runs = w.env.store().ingest_runs(10).unwrap();
@@ -779,15 +784,17 @@ fn wave2_database_continues_with_current_code_and_matches_a_fresh_backfill() {
         + golden()["hermes_agent"]
         + golden()["oh_my_pi"]
         + golden()["trae_cli"];
-    let new_sources = 3 + 4 + 2 + 3 + 3 + 1 + 1 + 5 + 2 + 2 + 4 + 3;
+    let wave2_claude: i64 = 204;
+    let claude_since_wave2 = golden()["claude_code"] - wave2_claude;
+    let new_sources = 3 + 4 + 2 + 3 + 3 + 1 + 1 + 5 + 2 + 2 + 4 + 3 + 1;
     assert_eq!(
         w.env.count("SELECT count(*) FROM usage_event"),
-        GOLDEN_TOTAL as i64 - added_since
+        GOLDEN_TOTAL as i64 - added_since - claude_since_wave2
     );
     let collector = w.builtin();
     let report = run_as(&collector, RunTrigger::Hourly);
     assert!(report.errors.is_empty(), "{:?}", report.errors);
-    assert_eq!(report.events_new, added_since as u64);
+    assert_eq!(report.events_new, (added_since + claude_since_wave2) as u64);
     assert_eq!(report.sources_scanned, SOURCES);
     assert_eq!(report.sources_missing, SOURCES - new_sources);
     assert_eq!(totals(&w.db()), want);

@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use common::*;
 use tbt_adapters::ClaudeCodeAdapter;
 use tbt_core::{
-    Cursor, HarnessAdapter, HarnessId, MessageKind, MessageRole, SourceKind, SourceRef,
+    Cursor, HarnessAdapter, HarnessId, LimitStatus, MessageKind, MessageRole, SourceKind, SourceRef,
 };
 
 const SHORT: &str = "claude_code/2.1.330/projects/-mnt-bold-juniper-8a-projects-pale-fjord-8a/35395b06-00f0-4c8b-9098-93d35ca8f399.jsonl";
@@ -19,6 +19,8 @@ const RESUMED_ORIGINAL: &str = "claude_code/2.1.329/projects/-mnt-bold-juniper-8
 const RESUMED_CONTINUATION: &str = "claude_code/2.1.329/projects/-mnt-bold-juniper-8a-projects-pale-fjord-8a/d1774c7e-944b-47aa-8282-44b01089b283.jsonl";
 const TOOL_HEAVY: &str = "claude_code/2.1.325/projects/-mnt-bold-juniper-8a-projects-keen-lagoon-45/f001a22b-ee17-44c8-ab5f-c1ab7bd4b32b.jsonl";
 const MULTI_MODEL: &str = "claude_code/2.1.319/projects/-mnt-bold-juniper-8a-projects-noble-orchid-25/ee7bdb9e-c647-49d2-837d-71810ebd64c7.jsonl";
+const RATE_LIMITED: &str = "claude_code/2.1.331/projects/-mnt-bold-juniper-8a-projects-misty-cedar-64/3d9eed90-581d-4e6b-8f64-a377c3719bb6.jsonl";
+const SPOOL: &str = "tbt_data/limits/claude_code.jsonl";
 
 fn adapter() -> ClaudeCodeAdapter {
     ClaudeCodeAdapter::new()
@@ -28,9 +30,26 @@ fn src(path: impl Into<PathBuf>) -> SourceRef {
     SourceRef::new(path, SourceKind::JsonlFile)
 }
 
+fn read_with_spool(roots: &[&str]) -> tbt_core::ReadBatch {
+    let logs: Vec<PathBuf> = roots
+        .iter()
+        .filter(|r| **r != SPOOL)
+        .map(|r| fixture(r))
+        .collect();
+    let mut batch = read_all(&adapter(), &logs);
+    if roots.contains(&SPOOL) {
+        let spool = read_to_end(&adapter(), &spool_src(), &Cursor::empty());
+        merge(&mut batch, spool);
+    }
+    batch
+}
+
+fn spool_src() -> SourceRef {
+    SourceRef::new(fixture(SPOOL), SourceKind::LimitSpool)
+}
+
 fn golden(name: &str, roots: &[&str]) -> tbt_core::ReadBatch {
-    let roots: Vec<PathBuf> = roots.iter().map(|r| fixture(r)).collect();
-    let batch = read_all(&adapter(), &roots);
+    let batch = read_with_spool(roots);
     assert_unique_dedup_keys(&batch);
     insta::assert_yaml_snapshot!(name, Projection::of(&batch));
     batch
@@ -98,6 +117,41 @@ fn golden_multi_model_skips_synthetic() {
 }
 
 #[test]
+fn golden_limits() {
+    let batch = golden("limits", &[RATE_LIMITED, SPOOL]);
+    assert_eq!(batch.events.len(), 64);
+    assert!(batch.warnings.is_empty(), "{:?}", batch.warnings);
+    assert_eq!(batch.limits.len(), 10);
+    let rejected: Vec<_> = batch
+        .limits
+        .iter()
+        .filter(|l| l.status == LimitStatus::Rejected)
+        .collect();
+    assert_eq!(rejected.len(), 1);
+    let r = rejected[0];
+    assert_eq!(r.limit_id, "claude:five_hour");
+    assert_eq!(r.window_minutes, 300);
+    assert_eq!(r.used_bp, None);
+    assert_eq!(r.resets_at.map(|t| t.as_second()), Some(1795551000));
+    let ok: Vec<_> = batch
+        .limits
+        .iter()
+        .filter(|l| l.status == LimitStatus::Ok)
+        .collect();
+    assert_eq!(ok.len(), 9);
+    assert_eq!(
+        ok.iter()
+            .map(|l| l.limit_id.as_str())
+            .collect::<BTreeSet<_>>(),
+        BTreeSet::from([
+            "claude:five_hour",
+            "claude:seven_day",
+            "claude:spend_weekly"
+        ])
+    );
+}
+
+#[test]
 fn golden_subagents() {
     let batch = golden("subagents", &[SUBAGENT_MAIN, SUBAGENT_DIR]);
     let main = "64ed9da4-d663-42b6-bd5f-db9652067ec7";
@@ -142,7 +196,7 @@ fn discover_finds_all_fixtures_including_subagents_in_order() {
     let found = adapter()
         .discover(&[fixture("claude_code"), fixtures_root().join("nope")])
         .unwrap();
-    assert_eq!(found.len(), 8);
+    assert_eq!(found.len(), 9);
     assert!(found.iter().all(|s| s.kind == SourceKind::JsonlFile));
     assert!(found.is_sorted_by(|a, b| a.path.as_os_str() < b.path.as_os_str()));
     assert!(
@@ -463,4 +517,19 @@ fn custom_title_beats_later_ai_title_across_reads() {
     );
     let second = a.read(&s, &first.next_cursor).unwrap();
     assert_eq!(second.sessions[0].title, None);
+}
+
+#[test]
+fn recent_limits_come_from_the_end_of_the_spool_and_logs() {
+    let spool = adapter().read_recent_limits(&spool_src()).unwrap();
+    let full = read_with_spool(&[SPOOL]);
+    assert_eq!(spool, full.limits);
+    let log = adapter()
+        .read_recent_limits(&SourceRef::new(
+            fixture(RATE_LIMITED),
+            SourceKind::JsonlFile,
+        ))
+        .unwrap();
+    assert_eq!(log.len(), 1);
+    assert_eq!(log[0].status, LimitStatus::Rejected);
 }

@@ -3,9 +3,9 @@ use std::path::{Path, PathBuf};
 use rusqlite::TransactionBehavior;
 use serde::{Deserialize, Serialize};
 use tbt_core::{
-    Cursor, EventId, HarnessId, Hour, MessageKind, MessageRecord, MessageRole, Micros, ModelPrice,
-    ParseWarning, PriceId, PricedEvent, ProjectId, RunId, SessionId, SessionUpsert, SourceFileId,
-    TimeRange, Timestamp, TokenCounts, UsageEvent,
+    Cursor, EventId, HarnessId, Hour, LimitSample, LimitStatus, MessageKind, MessageRecord,
+    MessageRole, Micros, ModelPrice, ParseWarning, PriceId, PricedEvent, ProjectId, RunId,
+    SessionId, SessionUpsert, SourceFileId, TimeRange, Timestamp, TokenCounts, UsageEvent,
 };
 
 use crate::{admin, ingest, query, recompute, schema};
@@ -242,6 +242,14 @@ impl Store {
     pub fn ingest_runs(&self, limit: usize) -> Result<Vec<IngestRunSummary>> {
         admin::ingest_runs(&self.conn, limit)
     }
+
+    pub fn limit_series(&self, filter: &QueryFilter) -> Result<Vec<LimitRow>> {
+        query::limit_series(&self.conn, filter)
+    }
+
+    pub fn limit_current(&self, now: Timestamp) -> Result<Vec<LimitCurrent>> {
+        query::limit_current(&self.conn, now)
+    }
 }
 
 impl Drop for Store {
@@ -309,6 +317,10 @@ impl SourceTx<'_> {
 
     pub fn insert_messages(&mut self, messages: &[MessageRecord]) -> Result<usize> {
         ingest::insert_messages(&self.tx, self.harness.as_str(), messages)
+    }
+
+    pub fn insert_limit_samples(&mut self, samples: &[LimitSample]) -> Result<usize> {
+        ingest::insert_limit_samples(&self.tx, self.harness.as_str(), samples)
     }
 
     pub fn save_cursor(&mut self, cursor: &Cursor, now: Timestamp) -> Result<()> {
@@ -605,6 +617,32 @@ pub struct UnpricedModel {
     pub tokens: TokenSums,
     pub first_seen: Timestamp,
     pub last_seen: Timestamp,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LimitRow {
+    pub harness: HarnessId,
+    pub limit_id: String,
+    pub window_minutes: u32,
+    pub first_seen: Timestamp,
+    pub last_seen: Timestamp,
+    pub used_bp: Option<u16>,
+    pub resets_at: Option<Timestamp>,
+    pub status: LimitStatus,
+    pub plan: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LimitCurrent {
+    pub harness: HarnessId,
+    pub limit_id: String,
+    pub window_minutes: u32,
+    pub observed_at: Timestamp,
+    pub used_bp: Option<u16>,
+    pub resets_at: Option<Timestamp>,
+    pub status: LimitStatus,
+    pub plan: Option<String>,
+    pub stale: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

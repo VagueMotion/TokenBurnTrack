@@ -6,11 +6,13 @@ Frozen at the end of Wave 0. Changes go through the orchestrator.
 
 | Type | Role |
 |---|---|
-| `HarnessAdapter` | §3.1 trait: `id`, `display_name`, `default_roots`, `discover`, `read` (`Send + Sync`) |
-| `SourceRef` / `SourceKind` | One readable unit (JSONL file, JSON file, SQLite DB) |
+| `HarnessAdapter` | §3.1 trait: `id`, `display_name`, `default_roots`, `discover`, `read` (`Send + Sync`); optional `has_limits` / `read_recent_limits` (limits from the end of a recently changed source, between syncs) |
+| `SourceRef` / `SourceKind` | One readable unit (JSONL file, JSON file, SQLite DB, or `LimitSpool`: `<data dir>/limits/<harness>.jsonl`, added by the collector for adapters with `has_limits`) |
 | `Cursor` | Opaque JSON per source; `null` = never read. Adapters store their own state via `from_state` / `state_or_default` |
-| `ReadBatch` | `sessions`, `events`, `messages`, `next_cursor`, `warnings` |
+| `ReadBatch` | `sessions`, `events`, `messages`, `limits`, `next_cursor`, `warnings` |
 | `UsageEvent` | §3.2, one API call |
+| `LimitSample` | Subscription limit observation: `limit_id` (e.g. `claude:five_hour`), `window_minutes` (0 = unknown), `observed_at`, `used_bp` (0..=10000, `None` = only a rejection known), `resets_at`, `status` (`Ok`/`Rejected`), `plan`. Never priced, never deduped against events. |
+| `LimitStatus` | `Ok` / `Rejected` |
 | `PricedEvent` | `UsageEvent` + `cost: Micros` + `price_id` (`None` = unpriced) |
 | `SessionUpsert` | Session metadata, `parent_ext_id` (subagent), `resumed_from_ext_id`, `baseline_hint` |
 | `MessageRecord` | Role/kind/tool/preview, `key` (stable per message, for dedup), optional `event_dedup_key` |
@@ -47,6 +49,9 @@ hash differs → `Restarted(Rewritten)`; else `Continue`. Only `\n`-terminated l
 consumed, and reading stops at the size seen at open. If the caller stops early, `mtime` is left
 unset so the next run does not skip the rest. Adapters with extra state embed `FileCursor` with
 `#[serde(flatten)]`.
+An adapter that starts reading something new from old lines (as Claude Code and Codex did
+for limits) adds a flag to its state and treats a cursor without it as `null`, so the source
+is read again from the start. The store never resets cursors for an adapter.
 
 ## Cumulative counters across resumed sessions (decision)
 

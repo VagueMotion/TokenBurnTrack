@@ -766,6 +766,22 @@ impl SettingsPage {
                         cx,
                     )),
             )
+            .child(
+                h_flex()
+                    .gap_3()
+                    .items_end()
+                    .child(field(
+                        "Limits refresh (minutes)",
+                        &g.limits_interval,
+                        160.,
+                        false,
+                        cx,
+                    ))
+                    .child(label(
+                        "Usage limits only; token usage keeps the sync interval",
+                        cx,
+                    )),
+            )
             .child(retention)
             .child(
                 Checkbox::new("check-updates")

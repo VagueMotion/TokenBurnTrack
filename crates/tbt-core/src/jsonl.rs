@@ -187,6 +187,42 @@ pub fn read_new_lines(path: &Path, cursor: &FileCursor) -> Result<JsonlRead> {
     })
 }
 
+pub const RECENT_TAIL_BYTES: u64 = 256 * 1024;
+
+pub fn tail_lines(path: &Path, max_bytes: u64) -> Result<Vec<JsonlLine>> {
+    let mut file = File::open(path).map_err(|e| Error::io(path, e))?;
+    let size = file.metadata().map_err(|e| Error::io(path, e))?.len();
+    let start = size.saturating_sub(max_bytes);
+    file.seek(SeekFrom::Start(start))
+        .map_err(|e| Error::io(path, e))?;
+    let mut bytes = Vec::new();
+    file.take(size - start)
+        .read_to_end(&mut bytes)
+        .map_err(|e| Error::io(path, e))?;
+    let mut offset = start;
+    let mut lines = Vec::new();
+    let mut chunks = bytes.split_inclusive(|b| *b == b'\n');
+    if start > 0 {
+        offset += chunks.next().map_or(0, |c| c.len() as u64);
+    }
+    for chunk in chunks {
+        let len = chunk.len() as u64;
+        if chunk.ends_with(b"\n") {
+            let text = String::from_utf8_lossy(&chunk[..chunk.len() - 1]);
+            let text = text.trim_end_matches('\r');
+            if !text.trim().is_empty() {
+                lines.push(JsonlLine {
+                    offset,
+                    line_no: 0,
+                    text: text.to_owned(),
+                });
+            }
+        }
+        offset += len;
+    }
+    Ok(lines)
+}
+
 fn classify(
     file: &mut File,
     cursor: &FileCursor,
@@ -253,6 +289,22 @@ mod tests {
 
     fn texts(r: &JsonlRead) -> Vec<&str> {
         r.lines.iter().map(|l| l.text.as_str()).collect()
+    }
+
+    #[test]
+    fn tail_lines_skips_the_cut_first_line_and_an_unfinished_last_line() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("a.jsonl");
+        write(&p, "{\"n\":1}\n{\"n\":2}\n{\"n\":3}\n{\"n\":");
+        let tail: Vec<String> = tail_lines(&p, 20)
+            .unwrap()
+            .into_iter()
+            .map(|l| l.text)
+            .collect();
+        assert_eq!(tail, ["{\"n\":3}"]);
+        let all = tail_lines(&p, 1000).unwrap();
+        assert_eq!(all.len(), 3);
+        assert_eq!(all[1].offset, 8);
     }
 
     #[test]

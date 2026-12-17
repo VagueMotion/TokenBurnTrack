@@ -152,11 +152,27 @@ const V3: &str = r#"
 CREATE TABLE worktree (path TEXT PRIMARY KEY, main TEXT NOT NULL) WITHOUT ROWID;
 "#;
 
+/// `resets_at` is unix seconds with 0 = unknown, `used_bp` is basis points
+/// with -1 = unknown, so the unique key can compare them directly.
+const V4: &str = r#"
+CREATE TABLE limit_sample (
+  id INTEGER PRIMARY KEY,
+  harness_id TEXT NOT NULL REFERENCES harness(id),
+  limit_id TEXT NOT NULL, window_minutes INTEGER NOT NULL,
+  resets_at INTEGER NOT NULL, used_bp INTEGER NOT NULL,
+  status TEXT NOT NULL, plan TEXT,
+  first_seen TEXT NOT NULL, last_seen TEXT NOT NULL,
+  UNIQUE (harness_id, limit_id, window_minutes, resets_at, used_bp, status)
+);
+CREATE INDEX limit_sample_time ON limit_sample (harness_id, first_seen);
+"#;
+
 pub(crate) fn migrations() -> Migrations<'static> {
     Migrations::new(vec![
         M::up(V1).foreign_key_check(),
         M::up(V2).foreign_key_check(),
         M::up(V3).foreign_key_check(),
+        M::up(V4).foreign_key_check(),
     ])
 }
 

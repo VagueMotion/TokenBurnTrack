@@ -24,6 +24,26 @@ Source files are only ever read. Changing where a harness is read from is covere
 | Hermes Agent | `~/.hermes/state.db` and each profile's `~/.hermes/profiles/<profile>/state.db` (opened read-only; Windows `%LOCALAPPDATA%\hermes`) |
 | Generic JSONL | any JSONL log you describe in `config.toml` (see [configuration.md](configuration.md)) |
 
+## Usage limits
+
+The *Limits* page shows how much of each subscription limit is used, over time.
+
+- **Codex** (and TRAE CLI, when it reports them): the 5-hour and weekly limits are in the
+  session logs, so they are read with everything else, including history.
+- **Claude Code** reports its 5-hour and weekly limits (and a gateway spend limit) only to
+  its status line, and only for Pro, Max and Ultra plans. Click *Turn on capture* on the
+  Limits page, tick *Capture usage limits* on Claude Code under *Settings → Harnesses*,
+  or run `tbt-daemon statusline install`. This sets `statusLine` in `~/.claude/settings.json` to
+  run `tbt-daemon statusline`, after saving a copy of the file as
+  `claude_settings.json.bak` in the TokenBurnTrack config folder. It is the only file
+  outside its own folders that TokenBurnTrack writes, and only when you turn this on. A
+  status line you already had keeps showing: it gets the same input and its output is
+  what Claude Code shows. Turning capture off (or `tbt-daemon statusline uninstall`) puts
+  it back. Values are only recorded while Claude Code
+  is running, and the limit fields alone go into `<data dir>/limits/claude_code.jsonl`.
+  Requests Claude Code rejected for a limit show up as limit hits even without capture,
+  also from before it was turned on.
+
 ## Notes per harness
 
 **Grok Build.** Grok Build 2.x writes `usage.json` only when a turn ends, so a turn

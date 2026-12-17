@@ -99,6 +99,7 @@ struct ConfigState {
 
 struct GeneralInputs {
     interval: Entity<InputState>,
+    limits_interval: Entity<InputState>,
     retention: Entity<InputState>,
     data_dir: Entity<InputState>,
     privacy: PrivacyLevel,
@@ -192,6 +193,7 @@ impl SettingsPage {
         let form = GeneralForm::from_config(config.loaded.as_ref().unwrap_or(&Default::default()));
         let general = GeneralInputs {
             interval: input(window, cx, "60"),
+            limits_interval: input(window, cx, "5"),
             retention: input(window, cx, "30"),
             data_dir: input(window, cx, "default"),
             privacy: form.privacy,
@@ -203,6 +205,7 @@ impl SettingsPage {
             errors: Vec::new(),
         };
         set(&general.interval, &form.sync_interval, window, cx);
+        set(&general.limits_interval, &form.limits_interval, window, cx);
         set(&general.retention, &form.retention_days, window, cx);
         set(&general.data_dir, &form.data_dir, window, cx);
 
@@ -554,6 +557,7 @@ impl SettingsPage {
         let form = GeneralForm {
             privacy: g.privacy,
             sync_interval: value(&g.interval, cx),
+            limits_interval: value(&g.limits_interval, cx),
             data_dir: value(&g.data_dir, cx),
             retention_enabled: g.retention_on,
             retention_days: value(&g.retention, cx),

@@ -5,6 +5,7 @@ use tbt_core::PrivacyLevel;
 
 pub const SYNC_MIN_MINUTES: u32 = 5;
 pub const SYNC_MAX_MINUTES: u32 = 1440;
+pub const LIMITS_MIN_MINUTES: u32 = 1;
 pub const RETENTION_MAX_DAYS: u32 = 36_500;
 
 pub const PRIVACY_OPTIONS: [(PrivacyLevel, &str, &str); 3] = [
@@ -29,6 +30,7 @@ pub const PRIVACY_OPTIONS: [(PrivacyLevel, &str, &str); 3] = [
 pub struct GeneralForm {
     pub privacy: PrivacyLevel,
     pub sync_interval: String,
+    pub limits_interval: String,
     pub data_dir: String,
     pub retention_enabled: bool,
     pub retention_days: String,
@@ -41,6 +43,7 @@ impl GeneralForm {
         GeneralForm {
             privacy: cfg.privacy,
             sync_interval: cfg.sync_interval_minutes.to_string(),
+            limits_interval: cfg.limits_interval_minutes.to_string(),
             data_dir: cfg
                 .data_dir
                 .as_ref()
@@ -60,6 +63,13 @@ impl GeneralForm {
         if interval.is_none() {
             errors.push(format!(
                 "Sync interval: enter whole minutes from {SYNC_MIN_MINUTES} to {SYNC_MAX_MINUTES}"
+            ));
+        }
+        let limits = parse_whole(&self.limits_interval)
+            .filter(|n| (LIMITS_MIN_MINUTES..=SYNC_MAX_MINUTES).contains(n));
+        if limits.is_none() {
+            errors.push(format!(
+                "Limits refresh: enter whole minutes from {LIMITS_MIN_MINUTES} to {SYNC_MAX_MINUTES}"
             ));
         }
         let retention = if self.retention_enabled {
@@ -89,6 +99,7 @@ impl GeneralForm {
         }
         cfg.privacy = self.privacy;
         cfg.sync_interval_minutes = interval.unwrap_or(cfg.sync_interval_minutes);
+        cfg.limits_interval_minutes = limits.unwrap_or(cfg.limits_interval_minutes);
         cfg.raw_json_retention_days = retention;
         cfg.data_dir = data_dir;
         cfg.check_for_updates = self.check_for_updates;
@@ -122,6 +133,7 @@ mod tests {
         let cfg = CollectorConfig {
             privacy: PrivacyLevel::TruncatedPreview,
             sync_interval_minutes: 15,
+            limits_interval_minutes: 2,
             data_dir: Some(PathBuf::from("/data/tbt")),
             raw_json_retention_days: Some(7),
             generic_jsonl: Vec::new(),
@@ -170,6 +182,14 @@ mod tests {
                 "{good}"
             );
         }
+        for bad in ["0", "1441", "x"] {
+            let form = GeneralForm {
+                limits_interval: bad.into(),
+                ..base.clone()
+            };
+            let errors = form.apply(&mut CollectorConfig::default()).unwrap_err();
+            assert!(errors[0].starts_with("Limits refresh"), "{bad}");
+        }
         let form = GeneralForm {
             retention_enabled: true,
             retention_days: "0".into(),
@@ -196,6 +216,7 @@ mod tests {
         let form = GeneralForm {
             privacy: PrivacyLevel::Off,
             sync_interval: "30".into(),
+            limits_interval: "5".into(),
             data_dir: String::new(),
             retention_enabled: true,
             retention_days: "90".into(),

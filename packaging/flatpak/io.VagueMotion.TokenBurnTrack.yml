@@ -10,6 +10,7 @@ finish-args:
   - --share=network
   - --talk-name=org.kde.StatusNotifierWatcher
   - --filesystem=~/.claude:ro
+  - --filesystem=~/.claude/settings.json
   - --filesystem=~/.codex:ro
   - --filesystem=~/.copilot/session-state:ro
   - --filesystem=~/.gemini

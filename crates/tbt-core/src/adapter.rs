@@ -2,7 +2,9 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Cursor, HarnessId, MessageRecord, ParseWarning, Result, SessionUpsert, UsageEvent};
+use crate::{
+    Cursor, HarnessId, LimitSample, MessageRecord, ParseWarning, Result, SessionUpsert, UsageEvent,
+};
 
 pub trait HarnessAdapter: Send + Sync {
     fn id(&self) -> HarnessId;
@@ -10,6 +12,14 @@ pub trait HarnessAdapter: Send + Sync {
     fn default_roots(&self) -> Vec<PathBuf>;
     fn discover(&self, roots: &[PathBuf]) -> Result<Vec<SourceRef>>;
     fn read(&self, src: &SourceRef, cursor: &Cursor) -> Result<ReadBatch>;
+
+    fn has_limits(&self) -> bool {
+        false
+    }
+
+    fn read_recent_limits(&self, _src: &SourceRef) -> Result<Vec<LimitSample>> {
+        Ok(Vec::new())
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -33,6 +43,7 @@ pub enum SourceKind {
     JsonlFile,
     JsonFile,
     Sqlite,
+    LimitSpool,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -40,6 +51,7 @@ pub struct ReadBatch {
     pub sessions: Vec<SessionUpsert>,
     pub events: Vec<UsageEvent>,
     pub messages: Vec<MessageRecord>,
+    pub limits: Vec<LimitSample>,
     pub next_cursor: Cursor,
     pub warnings: Vec<ParseWarning>,
 }
@@ -56,6 +68,7 @@ impl ReadBatch {
         self.sessions.is_empty()
             && self.events.is_empty()
             && self.messages.is_empty()
+            && self.limits.is_empty()
             && self.warnings.is_empty()
     }
 }

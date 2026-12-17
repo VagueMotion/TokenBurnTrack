@@ -116,6 +116,7 @@ impl HarnessAdapter for GenericJsonlAdapter {
             sessions: batch.sessions,
             events: batch.events,
             messages: Vec::new(),
+            limits: Vec::new(),
             next_cursor: reader.into_cursor().to_cursor()?,
             warnings: batch.warnings,
         })

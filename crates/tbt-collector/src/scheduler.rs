@@ -26,20 +26,37 @@ pub fn sleep_until(deadline: Timestamp, stop: &Receiver<()>) -> bool {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Job {
+    Sync(RunTrigger),
+    Limits,
+}
+
+pub fn next_job(now: Timestamp, sync_minutes: u32, limits_minutes: u32) -> (Timestamp, Job) {
+    let sync = next_tick(now, sync_minutes);
+    let limits = next_tick(now, limits_minutes);
+    if limits < sync {
+        (limits, Job::Limits)
+    } else {
+        (sync, Job::Sync(RunTrigger::Hourly))
+    }
+}
+
 pub fn run_loop(
-    interval_minutes: u32,
+    sync_minutes: u32,
+    limits_minutes: u32,
     first: RunTrigger,
     stop: &Receiver<()>,
-    mut run: impl FnMut(RunTrigger),
+    mut run: impl FnMut(Job),
 ) {
-    run(first);
+    run(Job::Sync(first));
     loop {
-        let next = next_tick(Timestamp::now(), interval_minutes);
-        tracing::debug!(%next, "waiting for next collector tick");
+        let (next, job) = next_job(Timestamp::now(), sync_minutes, limits_minutes);
+        tracing::debug!(%next, ?job, "waiting for next collector tick");
         if !sleep_until(next, stop) {
             return;
         }
-        run(RunTrigger::Hourly);
+        run(job);
     }
 }
 
@@ -100,7 +117,24 @@ mod tests {
         let (tx, rx) = crossbeam_channel::bounded(1);
         tx.send(()).unwrap();
         let mut seen = Vec::new();
-        run_loop(60, RunTrigger::Manual, &rx, |t| seen.push(t));
-        assert_eq!(seen, [RunTrigger::Manual]);
+        run_loop(60, 5, RunTrigger::Manual, &rx, |t| seen.push(t));
+        assert_eq!(seen, [Job::Sync(RunTrigger::Manual)]);
+    }
+
+    #[test]
+    fn limits_ticks_come_between_syncs_and_a_shared_tick_is_a_sync() {
+        let at = |s| next_job(ts(s), 30, 5);
+        assert_eq!(
+            at("2026-11-23T10:17:00Z"),
+            (ts("2026-11-23T10:20:00Z"), Job::Limits)
+        );
+        assert_eq!(
+            at("2026-11-23T10:26:00Z"),
+            (ts("2026-11-23T10:30:00Z"), Job::Sync(RunTrigger::Hourly))
+        );
+        assert_eq!(
+            next_job(ts("2026-11-23T10:26:00Z"), 5, 30),
+            (ts("2026-11-23T10:30:00Z"), Job::Sync(RunTrigger::Hourly))
+        );
     }
 }

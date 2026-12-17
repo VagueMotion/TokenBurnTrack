@@ -4,11 +4,13 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
-use tbt_core::jsonl::{FileCursor, JsonlLine, JsonlReader, ReadStart};
+use tbt_core::jsonl::{
+    FileCursor, JsonlLine, JsonlReader, RECENT_TAIL_BYTES, ReadStart, tail_lines,
+};
 use tbt_core::{
-    Cursor, HarnessAdapter, HarnessId, MessageKind, MessageRecord, MessageRole, PREVIEW_MAX_CHARS,
-    ParseWarning, ReadBatch, Result, SessionUpsert, SourceKind, SourceRef, Timestamp, TokenCounts,
-    UsageEvent, truncate_preview,
+    Cursor, HarnessAdapter, HarnessId, LimitSample, LimitStatus, MessageKind, MessageRecord,
+    MessageRole, PREVIEW_MAX_CHARS, ParseWarning, ReadBatch, Result, SessionUpsert, SourceKind,
+    SourceRef, Timestamp, TokenCounts, UsageEvent, truncate_preview,
 };
 
 use crate::discover;
@@ -60,6 +62,25 @@ impl HarnessAdapter for CodexAdapter {
     fn read(&self, src: &SourceRef, cursor: &Cursor) -> Result<ReadBatch> {
         read_rollout(HarnessId::CODEX, src, cursor)
     }
+
+    fn has_limits(&self) -> bool {
+        true
+    }
+
+    fn read_recent_limits(&self, src: &SourceRef) -> Result<Vec<LimitSample>> {
+        recent_rollout_limits(HarnessId::CODEX, src)
+    }
+}
+
+pub(crate) fn recent_rollout_limits(
+    harness: HarnessId,
+    src: &SourceRef,
+) -> Result<Vec<LimitSample>> {
+    let mut batch = Builder::new(harness, src, State::default());
+    for line in tail_lines(&src.path, RECENT_TAIL_BYTES)? {
+        batch.line(&line);
+    }
+    Ok(batch.limits)
 }
 
 pub(crate) fn read_rollout(
@@ -79,6 +100,9 @@ pub(crate) fn read_rollout(
             State::default()
         }
     };
+    if !state.limits {
+        state = State::default();
+    }
 
     let mut reader = JsonlReader::open(&src.path, &state.file)?;
     match reader.start() {
@@ -86,6 +110,7 @@ pub(crate) fn read_rollout(
         ReadStart::Continue => {}
         ReadStart::Fresh | ReadStart::Restarted(_) => state = State::default(),
     }
+    state.limits = true;
 
     let mut batch = Builder::new(harness, src, state);
     batch.warnings = warnings;
@@ -128,6 +153,8 @@ struct State {
     last_total: Option<TokenCounts>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     open_calls: Vec<(String, String)>,
+    #[serde(default)]
+    limits: bool,
 }
 
 fn is_false(b: &bool) -> bool {
@@ -175,6 +202,7 @@ struct Builder<'a> {
     session: Option<SessionUpsert>,
     events: Vec<UsageEvent>,
     messages: Vec<MessageRecord>,
+    limits: Vec<LimitSample>,
     warnings: Vec<ParseWarning>,
     emitted: HashSet<String>,
     unlinked: Vec<usize>,
@@ -196,6 +224,7 @@ impl<'a> Builder<'a> {
             session: None,
             events: Vec::new(),
             messages: Vec::new(),
+            limits: Vec::new(),
             warnings: Vec::new(),
             emitted: HashSet::new(),
             unlinked: Vec::new(),
@@ -345,6 +374,10 @@ impl<'a> Builder<'a> {
     }
 
     fn token_count(&mut self, ctx: &Ctx<'_>, p: &Map<String, Value>) {
+        if let (Some(ts), Some(limits)) = (ctx.ts, p.get("rate_limits").and_then(Value::as_object))
+        {
+            self.rate_limits(ts, limits);
+        }
         if self.state.records_only {
             return;
         }
@@ -369,6 +402,52 @@ impl<'a> Builder<'a> {
         let key = self.counter_key(&total);
         let raw = serde_json::value::to_raw_value(info).ok();
         self.emit(ctx, key, tokens, raw);
+    }
+
+    fn rate_limits(&mut self, ts: Timestamp, limits: &Map<String, Value>) {
+        let prefix = match str_field(limits, "limit_id") {
+            None | Some("codex") => "codex".to_owned(),
+            Some(id) => format!("codex:{id}"),
+        };
+        let plan = str_field(limits, "plan_type").map(str::to_owned);
+        for slot in ["primary", "secondary"] {
+            let Some(w) = limits.get(slot).and_then(Value::as_object) else {
+                continue;
+            };
+            let Some(used) = w.get("used_percent").and_then(Value::as_f64) else {
+                continue;
+            };
+            let sample = LimitSample {
+                limit_id: format!("{prefix}:{slot}"),
+                window_minutes: w
+                    .get("window_minutes")
+                    .and_then(Value::as_u64)
+                    .and_then(|m| u32::try_from(m).ok())
+                    .unwrap_or(0),
+                observed_at: ts,
+                used_bp: Some((used * 100.0).round().clamp(0.0, 10000.0) as u16),
+                resets_at: w
+                    .get("resets_at")
+                    .and_then(Value::as_i64)
+                    .filter(|s| *s > 0)
+                    .and_then(|s| Timestamp::from_second(s).ok()),
+                status: LimitStatus::Ok,
+                plan: plan.clone(),
+            };
+            let repeat = self
+                .limits
+                .iter()
+                .rev()
+                .find(|l| l.limit_id == sample.limit_id)
+                .is_some_and(|l| {
+                    l.used_bp == sample.used_bp
+                        && l.resets_at == sample.resets_at
+                        && l.window_minutes == sample.window_minutes
+                });
+            if !repeat {
+                self.limits.push(sample);
+            }
+        }
     }
 
     fn usage(&mut self, ctx: &Ctx<'_>, obj: &Map<String, Value>, field: &str) -> Option<Usage> {
@@ -570,6 +649,7 @@ impl<'a> Builder<'a> {
             sessions,
             events: self.events,
             messages: self.messages,
+            limits: self.limits,
             next_cursor: Cursor::from_state(&self.state)?,
             warnings: self.warnings,
         })

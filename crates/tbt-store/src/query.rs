@@ -3,15 +3,15 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use jiff::tz::TimeZone;
 use rusqlite::{Connection, OptionalExtension, Row};
 use tbt_core::{
-    Decimal, EventId, HarnessId, Hour, LongContextTier, MessageKind, MessageRole, Micros,
-    ModelPrice, PriceId, ProjectId, SessionId, Timestamp, TokenCounts,
+    Decimal, EventId, HarnessId, Hour, LimitStatus, LongContextTier, MessageKind, MessageRole,
+    Micros, ModelPrice, PriceId, ProjectId, SessionId, Timestamp, TokenCounts,
 };
 
 use crate::admin::{harness_config, model_prices, parse_warnings, with_roots};
 use crate::api::{
     BranchStats, BucketGroup, BucketSize, CostBucket, EventRow, HarnessStatus, HeatCell,
-    KpiSummary, MessageRow, ModelStats, ProjectStats, QueryFilter, Result, SessionDetail,
-    SessionRow, TokenSums, TypeCostBucket, UnpricedModel,
+    KpiSummary, LimitCurrent, LimitRow, MessageRow, ModelStats, ProjectStats, QueryFilter, Result,
+    SessionDetail, SessionRow, TokenSums, TypeCostBucket, UnpricedModel,
 };
 use crate::db::{DbTs, Params, corrupt, time_zone, to_u64, ts_opt};
 
@@ -761,6 +761,118 @@ pub(crate) fn unpriced_models(conn: &Connection) -> Result<Vec<UnpricedModel>> {
         })
     })?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+fn reset_at(v: i64) -> Result<Option<Timestamp>> {
+    if v == 0 {
+        return Ok(None);
+    }
+    Timestamp::from_second(v).map(Some).map_err(corrupt)
+}
+
+fn used_bp(v: i64) -> Option<u16> {
+    u16::try_from(v).ok()
+}
+
+fn limit_status(s: &str) -> Result<LimitStatus> {
+    s.parse().map_err(corrupt)
+}
+
+pub(crate) fn limit_series(conn: &Connection, filter: &QueryFilter) -> Result<Vec<LimitRow>> {
+    let mut p = Params::default();
+    let start = p.push_ts(filter.range.start);
+    let end = p.push_ts(filter.range.end);
+    let start_second = p.push(filter.range.start.as_second());
+    let sql = format!(
+        "SELECT harness_id, limit_id, window_minutes, first_seen, last_seen, resets_at,
+                used_bp, status, plan
+         FROM limit_sample
+         WHERE ((last_seen >= {start} AND first_seen < {end})
+                OR id IN (SELECT id FROM (
+                    SELECT id, resets_at, row_number() OVER (
+                        PARTITION BY harness_id, limit_id, window_minutes
+                        ORDER BY first_seen DESC, id DESC) AS rn
+                    FROM limit_sample WHERE first_seen < {start} AND status = 'ok')
+                  WHERE rn = 1 AND (resets_at = 0 OR resets_at > {start_second}))){}
+         ORDER BY first_seen, id",
+        p.harness_in("harness_id", &filter.harnesses)
+    );
+    let mut stmt = conn.prepare(&sql)?;
+    let raw = stmt
+        .query_map(p.iter(), |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, i64>(2)?,
+                r.get::<_, DbTs>(3)?,
+                r.get::<_, DbTs>(4)?,
+                r.get::<_, i64>(5)?,
+                r.get::<_, i64>(6)?,
+                r.get::<_, String>(7)?,
+                r.get::<_, Option<String>>(8)?,
+            ))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    raw.into_iter()
+        .map(
+            |(harness, limit_id, window, first, last, resets, used, status, plan)| {
+                Ok(LimitRow {
+                    harness: HarnessId::new(harness),
+                    limit_id,
+                    window_minutes: u32::try_from(window).unwrap_or(0),
+                    first_seen: first.0,
+                    last_seen: last.0,
+                    resets_at: reset_at(resets)?,
+                    used_bp: used_bp(used),
+                    status: limit_status(&status)?,
+                    plan,
+                })
+            },
+        )
+        .collect()
+}
+
+pub(crate) fn limit_current(conn: &Connection, now: Timestamp) -> Result<Vec<LimitCurrent>> {
+    let mut stmt = conn.prepare(
+        "SELECT harness_id, limit_id, window_minutes, last_seen, resets_at, used_bp,
+                status, plan
+         FROM (SELECT *, row_number() OVER (PARTITION BY harness_id, limit_id
+                                            ORDER BY last_seen DESC, id DESC) AS rn
+               FROM limit_sample)
+         WHERE rn = 1",
+    )?;
+    let raw = stmt
+        .query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, i64>(2)?,
+                r.get::<_, DbTs>(3)?,
+                r.get::<_, i64>(4)?,
+                r.get::<_, i64>(5)?,
+                r.get::<_, String>(6)?,
+                r.get::<_, Option<String>>(7)?,
+            ))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    raw.into_iter()
+        .map(
+            |(harness, limit_id, window, last, resets, used, status, plan)| {
+                let resets_at = reset_at(resets)?;
+                Ok(LimitCurrent {
+                    harness: HarnessId::new(harness),
+                    limit_id,
+                    window_minutes: u32::try_from(window).unwrap_or(0),
+                    observed_at: last.0,
+                    resets_at,
+                    used_bp: used_bp(used),
+                    status: limit_status(&status)?,
+                    plan,
+                    stale: resets_at.is_some_and(|r| r < now),
+                })
+            },
+        )
+        .collect()
 }
 
 #[cfg(test)]

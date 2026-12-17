@@ -7050,6 +7050,7 @@ dependencies = [
  "directories",
  "jiff",
  "rusqlite",
+ "serde_json",
  "tbt-adapters",
  "tbt-collector",
  "tbt-core",

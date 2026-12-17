@@ -1,11 +1,12 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 
+use jiff::Timestamp;
 use tbt_core::SessionId;
 use tbt_store::{
-    BucketGroup, CostBucket, HarnessStatus, IngestRunSummary, KpiSummary, ModelStats, ProjectStats,
-    QueryFilter, Result, SessionDetail, SessionRow, Store, StoreError, TypeCostBucket,
-    UnpricedModel,
+    BucketGroup, CostBucket, HarnessStatus, IngestRunSummary, KpiSummary, LimitCurrent, LimitRow,
+    ModelStats, ProjectStats, QueryFilter, Result, SessionDetail, SessionRow, Store, StoreError,
+    TypeCostBucket, UnpricedModel,
 };
 
 use super::DataSource;
@@ -114,5 +115,13 @@ impl DataSource for StoreData {
 
     fn ingest_runs(&self, limit: usize) -> Result<Vec<IngestRunSummary>> {
         self.with(|s| s.ingest_runs(limit))
+    }
+
+    fn limit_series(&self, filter: &QueryFilter) -> Result<Vec<LimitRow>> {
+        self.with(|s| s.limit_series(filter))
+    }
+
+    fn limit_current(&self, now: Timestamp) -> Result<Vec<LimitCurrent>> {
+        self.with(|s| s.limit_current(now))
     }
 }

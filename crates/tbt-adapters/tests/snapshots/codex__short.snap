@@ -49,4 +49,7 @@ messages_with_preview: 6
 tools:
   tool_result/get_goal: 1
   tool_use/get_goal: 1
+limits:
+  - "codex:primary window=300m bp=1900 resets=2026-05-31T20:29:26Z ok"
+  - "codex:secondary window=10080m bp=300 resets=2026-06-07T15:29:26Z ok"
 warnings: []

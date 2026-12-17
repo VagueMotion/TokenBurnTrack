@@ -2,12 +2,13 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use jiff::{SignedDuration, Timestamp};
 use tbt_core::{
-    EventId, HarnessId, Hour, Micros, ParseWarning, ProjectId, RunId, SessionId, TokenCounts,
+    EventId, HarnessId, Hour, LimitStatus, Micros, ParseWarning, ProjectId, RunId, SessionId,
+    TokenCounts,
 };
 use tbt_store::{
     BranchStats, BucketGroup, CostBucket, EventRow, HarnessConfig, HarnessStatus, IngestRunSummary,
-    KpiSummary, ModelStats, ProjectStats, QueryFilter, Result, RunStats, RunTrigger, SessionDetail,
-    SessionRow, TokenSums, TypeCostBucket, UnpricedModel,
+    KpiSummary, LimitCurrent, LimitRow, ModelStats, ProjectStats, QueryFilter, Result, RunStats,
+    RunTrigger, SessionDetail, SessionRow, TokenSums, TypeCostBucket, UnpricedModel,
 };
 
 use super::DataSource;
@@ -175,12 +176,20 @@ struct MockEvent {
     cost: Micros,
 }
 
+struct MockLimit {
+    harness: HarnessId,
+    limit_id: &'static str,
+    window_minutes: u32,
+    rows: Vec<LimitRow>,
+}
+
 pub struct MockData {
     now: Timestamp,
     sessions: Vec<MockSession>,
     session_events: Vec<Vec<usize>>,
     events: Vec<MockEvent>,
     runs: Vec<IngestRunSummary>,
+    limits: Vec<MockLimit>,
 }
 
 fn add_secs(ts: Timestamp, secs: i64) -> Timestamp {
@@ -241,8 +250,10 @@ impl MockData {
             session_events,
             events,
             runs: Vec::new(),
+            limits: Vec::new(),
         };
         data.runs = data.gen_runs();
+        data.limits = gen_limits(seed, now);
         data
     }
 
@@ -351,6 +362,53 @@ fn add_tokens(sum: &mut TokenSums, t: &TokenCounts) {
     sum.output += t.output;
     sum.cache_write += t.cache_write();
     sum.cache_read += t.cache_read;
+}
+
+fn gen_limits(seed: u64, now: Timestamp) -> Vec<MockLimit> {
+    let mut rng = Rng(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15).wrapping_add(0x51));
+    let mut out = Vec::new();
+    for &(limit_id, window_secs, span_days, step_secs) in &[
+        ("claude:five_hour", 18_000i64, 7i64, 1_800i64),
+        ("claude:seven_day", 604_800, 30, 21_600),
+    ] {
+        let anchor = now.as_second().rem_euclid(window_secs);
+        let end = now.as_second();
+        let mut rows = Vec::new();
+        let mut t = anchor - span_days * 86_400;
+        while t <= end {
+            let ts = Timestamp::from_second(t).unwrap_or(now);
+            let z = ts.to_zoned_datetime(jiff::tz::TimeZone::UTC);
+            let load = activity(z.hour(), z.weekday().to_monday_zero_offset() >= 5);
+            let frac = t.rem_euclid(window_secs) as f64 / window_secs as f64;
+            let used = (frac * (55.0 + 90.0 * load) + (rng.unit() - 0.5) * 8.0).clamp(0.0, 100.0);
+            let resets_at =
+                Timestamp::from_second(t - t.rem_euclid(window_secs) + window_secs).ok();
+            let rejected = used >= 99.9 && frac > 0.8 && rng.unit() < 0.5;
+            rows.push(LimitRow {
+                harness: HarnessId::CLAUDE_CODE.clone(),
+                limit_id: limit_id.to_owned(),
+                window_minutes: (window_secs / 60) as u32,
+                first_seen: ts,
+                last_seen: ts,
+                used_bp: (!rejected).then_some((used * 100.0).round() as u16),
+                resets_at,
+                status: if rejected {
+                    LimitStatus::Rejected
+                } else {
+                    LimitStatus::Ok
+                },
+                plan: Some("Max".to_owned()),
+            });
+            t += step_secs;
+        }
+        out.push(MockLimit {
+            harness: HarnessId::CLAUDE_CODE.clone(),
+            limit_id,
+            window_minutes: (window_secs / 60) as u32,
+            rows,
+        });
+    }
+    out
 }
 
 fn gen_session(
@@ -768,6 +826,50 @@ impl DataSource for MockData {
     fn ingest_runs(&self, limit: usize) -> Result<Vec<IngestRunSummary>> {
         Ok(self.runs.iter().take(limit).cloned().collect())
     }
+
+    fn limit_series(&self, filter: &QueryFilter) -> Result<Vec<LimitRow>> {
+        let mut rows: Vec<LimitRow> = Vec::new();
+        for l in &self.limits {
+            if !filter.harnesses.is_empty() && !filter.harnesses.contains(&l.harness) {
+                continue;
+            }
+            rows.extend(
+                l.rows
+                    .iter()
+                    .filter(|r| {
+                        r.last_seen >= filter.range.start && r.first_seen < filter.range.end
+                    })
+                    .cloned(),
+            );
+        }
+        rows.sort_by(|a, b| {
+            a.first_seen
+                .cmp(&b.first_seen)
+                .then_with(|| a.limit_id.cmp(&b.limit_id))
+        });
+        Ok(rows)
+    }
+
+    fn limit_current(&self, now: Timestamp) -> Result<Vec<LimitCurrent>> {
+        Ok(self
+            .limits
+            .iter()
+            .filter_map(|l| -> Option<LimitCurrent> {
+                let row = l.rows.last()?;
+                Some(LimitCurrent {
+                    harness: l.harness.clone(),
+                    limit_id: l.limit_id.to_owned(),
+                    window_minutes: l.window_minutes,
+                    observed_at: row.last_seen,
+                    used_bp: row.used_bp,
+                    resets_at: row.resets_at,
+                    status: row.status,
+                    plan: row.plan.clone(),
+                    stale: row.resets_at.is_some_and(|r| r < now),
+                })
+            })
+            .collect())
+    }
 }
 
 #[cfg(test)]
@@ -797,6 +899,11 @@ mod tests {
         assert_eq!(
             a.cost_buckets(&f, BucketGroup::Harness).unwrap(),
             b.cost_buckets(&f, BucketGroup::Harness).unwrap()
+        );
+        assert_eq!(a.limit_series(&f).unwrap(), b.limit_series(&f).unwrap());
+        assert_eq!(
+            a.limit_current(now()).unwrap(),
+            b.limit_current(now()).unwrap()
         );
         let c = MockData::new(8, now());
         assert_ne!(a.kpi_summary(&f).unwrap(), c.kpi_summary(&f).unwrap());
@@ -828,6 +935,22 @@ mod tests {
             .collect();
         assert!(days.len() >= 25);
         assert!(d.events.iter().all(|e| e.ts <= now()));
+    }
+
+    #[test]
+    fn limits_are_populated() {
+        let d = MockData::new(1, now());
+        let f = month(BucketSize::Day);
+        let rows = d.limit_series(&f).unwrap();
+        assert!(rows.iter().all(|r| r.harness == HarnessId::CLAUDE_CODE));
+        assert!(rows.iter().any(|r| r.status == LimitStatus::Ok));
+        let current = d.limit_current(now()).unwrap();
+        assert_eq!(current.len(), 2);
+        assert!(current.iter().all(|c| c.harness == HarnessId::CLAUDE_CODE));
+        assert!(current.iter().any(|c| c.used_bp.is_some()));
+        let mut f2 = month(BucketSize::Day);
+        f2.harnesses = vec![HarnessId::CODEX];
+        assert!(d.limit_series(&f2).unwrap().is_empty());
     }
 
     #[test]

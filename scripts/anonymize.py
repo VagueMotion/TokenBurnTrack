@@ -51,6 +51,7 @@ KEEP_KEYS = {
     "collaboration_mode_kind", "personality", "kind", "history_mode", "thread_source",
     "multi_agent_version", "multi_agent_mode", "tool", "tool_name", "namespace", "plan_type",
     "limit_id", "codex_error_info", "trigger", "via", "priority", "vcs", "icon_color", "strategy",
+    "rateLimitType", "overageStatus", "overageDisabledReason",
     "betas", "shell", "platform", "media_type", "promptCacheRequested",
     "identifier", "indexedModelIdentifier", "senderName", "stepIdentifier", "stopReason",
     "primaryModelId",

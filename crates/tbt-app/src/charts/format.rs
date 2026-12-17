@@ -115,6 +115,7 @@ pub enum ValueKind {
     Usd,
     Tokens,
     Count,
+    Percent,
 }
 
 impl ValueKind {
@@ -123,12 +124,14 @@ impl ValueKind {
             ValueKind::Usd => fmt_usd(v),
             ValueKind::Tokens => fmt_tokens(v.max(0.0).round() as u64),
             ValueKind::Count => fmt_count(v.max(0.0).round() as u64),
+            ValueKind::Percent => format!("{:.1}%", v),
         }
     }
 
     pub fn fmt_tick(self, v: f64, step: f64) -> String {
         match self {
             ValueKind::Usd => fmt_usd_tick(v, step),
+            ValueKind::Percent => format!("{:.0}%", v),
             ValueKind::Tokens | ValueKind::Count if v.abs() < 1000.0 => {
                 trim_zero(format!("{v:.1}"))
             }

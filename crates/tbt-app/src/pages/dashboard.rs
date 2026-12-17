@@ -220,6 +220,8 @@ impl DashboardData {
                 series: token_series,
                 kind: ValueKind::Tokens,
                 mode: LineMode::StackedArea,
+                fixed_max: None,
+                marks: Vec::new(),
             },
             type_cost: LineChart {
                 labels,
@@ -227,6 +229,8 @@ impl DashboardData {
                 series: type_cost_series,
                 kind: ValueKind::Usd,
                 mode: LineMode::StackedArea,
+                fixed_max: None,
+                marks: Vec::new(),
             },
             heat,
             cost_per_bucket,

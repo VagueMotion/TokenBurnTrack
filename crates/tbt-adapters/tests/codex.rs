@@ -9,8 +9,8 @@ use common::*;
 use serde_json::Value;
 use tbt_adapters::codex::CodexAdapter;
 use tbt_core::{
-    Cursor, HarnessAdapter, HarnessId, MessageKind, MessageRole, ReadBatch, SourceKind, SourceRef,
-    TokenCounts,
+    Cursor, HarnessAdapter, HarnessId, LimitStatus, MessageKind, MessageRole, ReadBatch,
+    SourceKind, SourceRef, TokenCounts,
 };
 
 const SHORT: &str = "codex/0.135.0/sessions/2026/05/31/rollout-2026-05-31T19-42-32-019e7f21-575c-7721-8bee-e12a2dcde581.jsonl";
@@ -86,6 +86,35 @@ fn assert_matches_counter(batch: &ReadBatch, rel: &str) {
         thread_counter_span(&fixture(rel)),
         "{rel}"
     );
+}
+
+#[test]
+fn rate_limits_become_samples_without_repeats() {
+    let batch = read_all(&adapter(), &[fixture(LONG_COMPACTED)]);
+    assert!(!batch.limits.is_empty());
+    for l in &batch.limits {
+        assert!(
+            matches!(l.limit_id.as_str(), "codex:primary" | "codex:secondary"),
+            "{l:?}"
+        );
+        assert_eq!(l.status, LimitStatus::Ok);
+        assert!(l.used_bp.is_some() && l.resets_at.is_some());
+        let window = if l.limit_id == "codex:primary" {
+            300
+        } else {
+            10_080
+        };
+        assert_eq!(l.window_minutes, window);
+    }
+    for id in ["codex:primary", "codex:secondary"] {
+        let values: Vec<_> = batch
+            .limits
+            .iter()
+            .filter(|l| l.limit_id == id)
+            .map(|l| (l.used_bp, l.resets_at))
+            .collect();
+        assert!(values.windows(2).all(|w| w[0] != w[1]), "{id}: {values:?}");
+    }
 }
 
 #[test]
@@ -617,4 +646,17 @@ fn usage_without_model_is_kept_with_warning() {
     assert_eq!(batch.events[0].model, "unknown");
     assert_eq!(batch.warnings.len(), 1);
     assert_eq!(batch.warnings[0].line, Some(2));
+}
+
+#[test]
+fn recent_limits_end_with_the_last_values_in_the_file() {
+    let recent = adapter()
+        .read_recent_limits(&src(fixture(LONG_COMPACTED)))
+        .unwrap();
+    let full = read_all(&adapter(), &[fixture(LONG_COMPACTED)]);
+    assert!(!recent.is_empty());
+    for id in ["codex:primary", "codex:secondary"] {
+        let last = |l: &[tbt_core::LimitSample]| l.iter().rev().find(|s| s.limit_id == id).cloned();
+        assert_eq!(last(&recent), last(&full.limits));
+    }
 }

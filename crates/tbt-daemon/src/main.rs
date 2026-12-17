@@ -11,6 +11,7 @@ use tracing_subscriber::util::SubscriberInitExt;
 use tracing_subscriber::{EnvFilter, Layer};
 
 mod install;
+mod statusline;
 mod templates;
 
 const LOG_DIR: &str = "logs";
@@ -60,6 +61,33 @@ enum Command {
     Install(InstallArgs),
     #[command(about = "Remove the hourly schedule and the files written by install")]
     Uninstall(UninstallArgs),
+    #[command(
+        name = "statusline",
+        about = "Capture Claude Code usage limits from its status line (also installs the status line)"
+    )]
+    StatusLine(StatusLineArgs),
+}
+
+#[derive(Debug, Args)]
+struct StatusLineArgs {
+    #[command(subcommand)]
+    action: Option<StatusLineAction>,
+    #[arg(long, help = "Only record limits; do not run the previous status line")]
+    no_chain: bool,
+}
+
+#[derive(Debug, Subcommand)]
+enum StatusLineAction {
+    #[command(about = "Add the status line to ~/.claude/settings.json, backing it up first")]
+    Install {
+        #[arg(long, help = "Print the files and commands without changing anything")]
+        dry_run: bool,
+    },
+    #[command(about = "Restore the status line saved at install")]
+    Uninstall {
+        #[arg(long, help = "Print the files and commands without changing anything")]
+        dry_run: bool,
+    },
 }
 
 #[derive(Debug, Args)]
@@ -132,7 +160,11 @@ fn main() -> ExitCode {
 }
 
 fn run(cli: Cli) -> anyhow::Result<()> {
-    if cli.command.is_some() && tbt_core::sandbox::in_flatpak() {
+    if matches!(
+        &cli.command,
+        Some(Command::Install(_)) | Some(Command::Uninstall(_))
+    ) && tbt_core::sandbox::in_flatpak()
+    {
         bail!(
             "install and uninstall do not work inside Flatpak; turn on \"Collect while closed\" in the app's settings instead"
         );
@@ -140,6 +172,7 @@ fn run(cli: Cli) -> anyhow::Result<()> {
     match &cli.command {
         Some(Command::Install(args)) => return install(args),
         Some(Command::Uninstall(args)) => return uninstall(args),
+        Some(Command::StatusLine(args)) => return statusline::run(args),
         None => {}
     }
     let config = load_config(cli.config.as_deref())?;
@@ -168,6 +201,7 @@ fn run(cli: Cli) -> anyhow::Result<()> {
     tracing::info!(data_dir = %data_dir.display(), once = cli.once, "tbt-daemon starting");
 
     let interval = config.sync_interval_minutes;
+    let limits_interval = config.limits_interval_minutes;
     let mut loaded = config.clone();
     let mut collector = Collector::builtin(data_dir.clone(), config);
     if cli.once {
@@ -177,7 +211,7 @@ fn run(cli: Cli) -> anyhow::Result<()> {
 
     let first = cli.trigger.map_or(RunTrigger::Startup, RunTrigger::from);
     let (_stop_tx, stop_rx) = crossbeam_channel::bounded::<()>(1);
-    scheduler::run_loop(interval, first, &stop_rx, |trigger| {
+    scheduler::run_loop(interval, limits_interval, first, &stop_rx, |job| {
         match load_config(cli.config.as_deref()) {
             Ok(fresh) if fresh != loaded => {
                 tracing::info!("config changed; reloading");
@@ -187,9 +221,18 @@ fn run(cli: Cli) -> anyhow::Result<()> {
             Ok(_) => {}
             Err(e) => tracing::warn!("config reload failed, keeping the previous one: {e:#}"),
         }
-        if let Err(e) = run_once(&collector, trigger) {
-            tracing::error!("ingest run failed: {e:#}");
-            eprintln!("tbt-daemon: {e:#}");
+        match job {
+            scheduler::Job::Sync(trigger) => {
+                if let Err(e) = run_once(&collector, trigger) {
+                    tracing::error!("ingest run failed: {e:#}");
+                    eprintln!("tbt-daemon: {e:#}");
+                }
+            }
+            scheduler::Job::Limits => {
+                if let Err(e) = collector.refresh_limits() {
+                    tracing::warn!("limits refresh failed: {e:#}");
+                }
+            }
         }
     });
     Ok(())

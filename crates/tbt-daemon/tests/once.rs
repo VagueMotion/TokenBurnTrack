@@ -71,13 +71,13 @@ fn once_ingests_fixtures_into_the_data_dir() {
     assert!(out.status.success(), "{out:?}");
     let line = stdout(&out);
     assert!(line.contains("(hourly)"), "{line}");
-    assert!(line.contains("204 new events"), "{line}");
+    assert!(line.contains("268 new events"), "{line}");
 
     let db = rusqlite::Connection::open(sb.path("data/tbt.sqlite")).unwrap();
     let events: i64 = db
         .query_row("SELECT count(*) FROM usage_event", [], |r| r.get(0))
         .unwrap();
-    assert_eq!(events, 204);
+    assert_eq!(events, 268);
     let priced: i64 = db
         .query_row("SELECT count(*) FROM model_price", [], |r| r.get(0))
         .unwrap();

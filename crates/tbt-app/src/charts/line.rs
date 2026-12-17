@@ -1,6 +1,6 @@
 use gpui::{
-    App, Bounds, Hitbox, IntoElement, PathBuilder, Pixels, Point, SharedString, Styled, Window,
-    canvas, fill, point, px, size,
+    App, Bounds, Hitbox, Hsla, IntoElement, PathBuilder, Pixels, Point, SharedString, Styled,
+    Window, canvas, fill, point, px, size,
 };
 
 use super::Series;
@@ -18,6 +18,15 @@ pub enum LineMode {
     Line,
     Area,
     StackedArea,
+    Step,
+}
+
+#[derive(Clone)]
+pub struct ChartMark {
+    pub bucket: usize,
+    pub offset: f64,
+    pub color: Hsla,
+    pub dashed: bool,
 }
 
 #[derive(Clone)]
@@ -27,6 +36,8 @@ pub struct LineChart {
     pub series: Vec<Series>,
     pub kind: ValueKind,
     pub mode: LineMode,
+    pub fixed_max: Option<f64>,
+    pub marks: Vec<ChartMark>,
 }
 
 pub fn line_chart(chart: LineChart, hover: Hover, theme: ChartTheme) -> impl IntoElement + Styled {
@@ -42,7 +53,7 @@ pub fn line_bands(chart: &LineChart) -> Vec<Vec<(f64, f64)>> {
     let values: Vec<Vec<f64>> = chart.series.iter().map(|s| s.values.clone()).collect();
     match chart.mode {
         LineMode::StackedArea => stack(&values),
-        LineMode::Line | LineMode::Area => values
+        LineMode::Line | LineMode::Area | LineMode::Step => values
             .iter()
             .map(|v| v.iter().map(|y| (0.0, y.max(0.0))).collect())
             .collect(),
@@ -67,10 +78,11 @@ fn paint(
     let (w, h) = bounds_size(bounds);
     let n = chart.labels.len();
     let bands = line_bands(chart);
-    let max = bands
+    let data_max = bands
         .iter()
         .map(|b| max_value(&b.iter().map(|(_, y1)| *y1).collect::<Vec<_>>()))
         .fold(0.0, f64::max);
+    let max = chart.fixed_max.unwrap_or(data_max);
     let layout = CartesianLayout::new(w, h, n, max, Margins::AXES, 0.0);
     let hovered = hover.get().map(|(_, i)| i).filter(|i| *i < n);
 
@@ -87,6 +99,16 @@ fn paint(
         let top: Vec<(f32, f32)> = (0..len)
             .map(|i| (x_of(i), layout.y.map(band[i].1)))
             .collect();
+        if chart.mode == LineMode::Step {
+            let mut step = PathBuilder::stroke(px(2.));
+            step.move_to(abs(origin, top[0].0, top[0].1));
+            for i in 1..len {
+                step.line_to(abs(origin, top[i].0, top[i - 1].1));
+                step.line_to(abs(origin, top[i].0, top[i].1));
+            }
+            lines.push((step, color));
+            continue;
+        }
         if chart.mode != LineMode::Line {
             let lower: Vec<(f32, f32)> = (0..len)
                 .rev()
@@ -115,6 +137,43 @@ fn paint(
     for (line, color) in lines {
         if let Ok(path) = line.build() {
             window.paint_path(path, color);
+        }
+    }
+
+    for mark in &chart.marks {
+        if mark.bucket >= n {
+            continue;
+        }
+        let (bx, bw) = layout.x.band(mark.bucket);
+        let x = bx + (mark.offset.clamp(0.0, 1.0) as f32 * bw);
+        if mark.dashed {
+            let mut dash = PathBuilder::stroke(px(1.));
+            let mut y = layout.plot.y;
+            let mut on = true;
+            while y < layout.plot.bottom() {
+                if on {
+                    let y_end = (y + 4.0).min(layout.plot.bottom());
+                    dash.move_to(abs(origin, x, y));
+                    dash.line_to(abs(origin, x, y_end));
+                }
+                y += 7.0;
+                on = !on;
+            }
+            if let Ok(path) = dash.build() {
+                window.paint_path(path, mark.color.opacity(0.65));
+            }
+        } else {
+            let r = 3.5;
+            window.paint_quad(
+                fill(
+                    Bounds::new(
+                        abs(origin, x - r, layout.plot.y + r),
+                        size(px(r * 2.0), px(r * 2.0)),
+                    ),
+                    mark.color,
+                )
+                .corner_radii(px(r)),
+            );
         }
     }
 
@@ -210,6 +269,8 @@ mod tests {
             series: vec![s(vec![1.0, 2.0]), s(vec![3.0, -1.0])],
             kind: ValueKind::Tokens,
             mode,
+            fixed_max: None,
+            marks: Vec::new(),
         }
     }
 
@@ -219,5 +280,7 @@ mod tests {
         assert_eq!(b[1], vec![(1.0, 4.0), (2.0, 2.0)]);
         let b = line_bands(&chart(LineMode::Line));
         assert_eq!(b[1], vec![(0.0, 3.0), (0.0, 0.0)]);
+        let b = line_bands(&chart(LineMode::Step));
+        assert_eq!(b[0], vec![(0.0, 1.0), (0.0, 2.0)]);
     }
 }
