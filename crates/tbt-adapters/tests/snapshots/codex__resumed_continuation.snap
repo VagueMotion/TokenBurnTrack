@@ -71,4 +71,20 @@ messages_with_preview: 56
 tools:
   tool_result/exec: 13
   tool_use/exec: 13
+limits:
+  - "codex:primary window=300m bp=1200 resets=2026-09-18T16:14:24Z ok"
+  - "codex:secondary window=10080m bp=200 resets=2026-09-25T11:14:24Z ok"
+  - "codex:primary window=300m bp=1300 resets=2026-09-18T16:14:24Z ok"
+  - "codex:primary window=300m bp=1400 resets=2026-09-18T16:14:24Z ok"
+  - "codex:primary window=300m bp=1500 resets=2026-09-18T16:14:24Z ok"
+  - "codex:primary window=300m bp=1600 resets=2026-09-18T16:14:24Z ok"
+  - "codex:secondary window=10080m bp=300 resets=2026-09-25T11:14:24Z ok"
+  - "codex:primary window=300m bp=1700 resets=2026-09-18T16:14:24Z ok"
+  - "codex:primary window=300m bp=1800 resets=2026-09-18T16:14:24Z ok"
+  - "codex:primary window=300m bp=1900 resets=2026-09-18T16:14:24Z ok"
+  - "codex:primary window=300m bp=2000 resets=2026-09-18T16:14:24Z ok"
+  - "codex:primary window=300m bp=2100 resets=2026-09-18T16:14:24Z ok"
+  - "codex:primary window=300m bp=2500 resets=2026-09-18T16:14:24Z ok"
+  - "codex:secondary window=10080m bp=400 resets=2026-09-25T11:14:24Z ok"
+  - "codex:primary window=300m bp=2600 resets=2026-09-18T16:14:24Z ok"
 warnings: []

@@ -54,4 +54,9 @@ messages_with_preview: 28
 tools:
   tool_result/exec: 5
   tool_use/exec: 5
+limits:
+  - "codex:primary window=300m bp=2400 resets=2026-11-03T23:48:59Z ok"
+  - "codex:secondary window=10080m bp=600 resets=2026-11-10T11:56:30Z ok"
+  - "codex:primary window=300m bp=2500 resets=2026-11-03T23:48:59Z ok"
+  - "codex:primary window=300m bp=2600 resets=2026-11-03T23:48:59Z ok"
 warnings: []

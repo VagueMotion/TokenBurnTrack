@@ -250,11 +250,6 @@ impl Store {
     pub fn limit_current(&self, now: Timestamp) -> Result<Vec<LimitCurrent>> {
         query::limit_current(&self.conn, now)
     }
-
-    pub fn reset_cursors(&mut self, harness: &HarnessId) -> Result<u64> {
-        self.writable()?;
-        admin::reset_cursors(&self.conn, harness)
-    }
 }
 
 impl Drop for Store {

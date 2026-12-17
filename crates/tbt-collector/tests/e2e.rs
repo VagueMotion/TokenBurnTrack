@@ -54,11 +54,16 @@ fn backfill_then_hourly_reruns_with_the_builtin_registry() {
         "every built-in harness model except local OpenCode ones has a bundled price"
     );
 
+    let limits_sql = "SELECT count(DISTINCT harness_id || limit_id) FROM limit_sample";
+    assert_eq!(w.env.count(limits_sql), 3);
+    let limit_rows = w.env.count("SELECT count(*) FROM limit_sample");
+
     let before = totals(&w.db());
     for _ in 0..3 {
         assert_quiet_rerun(&run_as(&collector, RunTrigger::Hourly));
     }
     assert_eq!(totals(&w.db()), before);
+    assert_eq!(w.env.count("SELECT count(*) FROM limit_sample"), limit_rows);
     w.assert_consistent();
 
     let runs = w.env.store().ingest_runs(10).unwrap();

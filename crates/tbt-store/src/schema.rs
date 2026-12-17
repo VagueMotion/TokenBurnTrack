@@ -165,6 +165,8 @@ CREATE TABLE limit_sample (
   UNIQUE (harness_id, limit_id, window_minutes, resets_at, used_bp, status)
 );
 CREATE INDEX limit_sample_time ON limit_sample (harness_id, first_seen);
+UPDATE source_file SET cursor_json = 'null'
+  WHERE harness_id IN ('claude_code', 'codex', 'trae_cli');
 "#;
 
 pub(crate) fn migrations() -> Migrations<'static> {

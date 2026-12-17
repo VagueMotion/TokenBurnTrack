@@ -812,7 +812,7 @@ pub(crate) fn insert_limit_samples(
          DO NOTHING",
     )?;
     let mut bump = conn.prepare_cached(
-        "UPDATE limit_sample SET last_seen = max(last_seen, ?8)
+        "UPDATE limit_sample SET first_seen = min(first_seen, ?7), last_seen = max(last_seen, ?7)
          WHERE harness_id = ?1 AND limit_id = ?2 AND window_minutes = ?3
            AND resets_at = ?4 AND used_bp = ?5 AND status = ?6",
     )?;
@@ -820,26 +820,15 @@ pub(crate) fn insert_limit_samples(
     for s in samples {
         let resets_at = s.resets_at.map_or(0, |t| t.as_second());
         let used_bp = s.used_bp.map_or(-1, i64::from);
+        let window = i64::from(s.window_minutes);
+        let status = s.status.as_str();
+        let at = DbTs(s.observed_at);
         let n = insert.execute(params![
-            harness,
-            s.limit_id,
-            i64::from(s.window_minutes),
-            resets_at,
-            used_bp,
-            s.status.as_str(),
-            s.plan,
-            DbTs(s.observed_at),
+            harness, s.limit_id, window, resets_at, used_bp, status, s.plan, at,
         ])?;
         if n == 0 {
             bump.execute(params![
-                harness,
-                s.limit_id,
-                i64::from(s.window_minutes),
-                resets_at,
-                used_bp,
-                s.status.as_str(),
-                s.plan,
-                DbTs(s.observed_at),
+                harness, s.limit_id, window, resets_at, used_bp, status, at
             ])?;
         } else {
             inserted += 1;

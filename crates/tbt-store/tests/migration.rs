@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use common::*;
 use rusqlite::Connection;
-use tbt_core::{HarnessId, Micros, TimeRange};
+use tbt_core::{Cursor, HarnessId, Micros, TimeRange};
 use tbt_store::{BucketGroup, BucketSize, QueryFilter, Store};
 use tempfile::TempDir;
 
@@ -351,7 +351,7 @@ fn current_code_ingests_into_the_migrated_wave2_db() {
     let cursor = store
         .cursor_for(&HarnessId::CLAUDE_CODE, Path::new(&source))
         .unwrap();
-    assert!(cursor.is_some());
+    assert_eq!(cursor, None);
 
     let dup = event(&dedup_key, &session, "2026-11-23T10:00:00Z");
     let new = event("e2e-migration-new", &session, "2026-11-23T10:00:00Z");
@@ -361,7 +361,7 @@ fn current_code_ingests_into_the_migrated_wave2_db() {
     let inserted = tx
         .insert_events(&[priced(dup, 5, None), priced(new, 7, None)])
         .unwrap();
-    tx.save_cursor(&cursor.unwrap(), ts("2026-11-23T10:00:00Z"))
+    tx.save_cursor(&Cursor::empty(), ts("2026-11-23T10:00:00Z"))
         .unwrap();
     tx.commit().unwrap();
     assert_eq!(inserted, 1);
