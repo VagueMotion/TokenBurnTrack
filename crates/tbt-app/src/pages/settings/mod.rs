@@ -110,6 +110,12 @@ struct GeneralInputs {
     errors: Vec<String>,
 }
 
+struct CaptureState {
+    on: bool,
+    confirm: bool,
+    pending: bool,
+}
+
 pub struct SettingsPage {
     app_state: Entity<AppState>,
     data: Arc<dyn DataSource>,
@@ -127,6 +133,7 @@ pub struct SettingsPage {
     import_busy: bool,
     config: ConfigState,
     general: GeneralInputs,
+    capture: CaptureState,
     generic_editor: Entity<TextareaState>,
     generic_check: Option<Result<Checked, String>>,
     export_path: Entity<InputState>,
@@ -251,6 +258,11 @@ impl SettingsPage {
             import_busy: false,
             config,
             general,
+            capture: CaptureState {
+                on: crate::statusline::capture_installed(),
+                confirm: false,
+                pending: false,
+            },
             generic_editor,
             generic_check: None,
             export_path,
@@ -732,6 +744,30 @@ impl SettingsPage {
             })
             .ok();
         });
+    }
+
+    fn set_limit_capture(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.capture.confirm = false;
+        self.capture.pending = true;
+        self.info("Updating the Claude Code status line…", cx);
+        self.run_side(
+            move || crate::statusline::set_capture(on),
+            move |this, result, cx| {
+                this.capture.pending = false;
+                this.capture.on = crate::statusline::capture_installed();
+                match result {
+                    Ok(()) if on => this.info(
+                        "Capture is on. Limits appear after Claude Code's next reply and the next sync.",
+                        cx,
+                    ),
+                    Ok(()) => this.info("Capture is off. Your previous status line is restored.", cx),
+                    Err(e) => this.error(format!("Could not change the status line: {e:#}"), cx),
+                }
+                this.app_state
+                    .update(cx, |_, cx| cx.emit(AppStateEvent::DataChanged));
+            },
+            cx,
+        );
     }
 
     fn remember_autostart(&mut self, on: bool, cx: &mut Context<Self>) {

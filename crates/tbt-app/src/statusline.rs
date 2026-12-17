@@ -15,7 +15,8 @@ fn command_installed(text: &str) -> bool {
         .get("statusLine")
         .and_then(|entry| entry.get("command"))
         .and_then(Value::as_str)
-        .is_some_and(|command| command.trim_end().ends_with("statusline"))
+        .map(str::trim_end)
+        .is_some_and(|command| command.contains("tbt-daemon") && command.ends_with(" statusline"))
 }
 
 pub fn capture_installed() -> bool {
@@ -27,22 +28,43 @@ pub fn capture_installed() -> bool {
         .is_some_and(|text| command_installed(&text))
 }
 
-pub async fn run(action: &str) -> anyhow::Result<()> {
-    if tbt_core::sandbox::in_flatpak() {
-        run_portal(action).await
-    } else {
-        run_local(action)
+pub fn flatpak_snippet() -> String {
+    let entry = serde_json::json!({
+        "statusLine": {
+            "type": "command",
+            "command": format!(
+                "flatpak run --command=tbt-daemon {} statusline",
+                tbt_core::APP_ID
+            ),
+        }
+    });
+    serde_json::to_string_pretty(&entry).unwrap_or_default()
+}
+
+pub fn set_capture(on: bool) -> anyhow::Result<()> {
+    let bin = daemon_bin()?;
+    let action = if on { "install" } else { "uninstall" };
+    let output = std::process::Command::new(bin)
+        .args(["statusline", action])
+        .output()
+        .context("cannot run tbt-daemon statusline")?;
+    if output.status.success() {
+        return Ok(());
+    }
+    let detail = String::from_utf8_lossy(&output.stderr);
+    match detail.trim() {
+        "" => anyhow::bail!("tbt-daemon statusline {action} failed"),
+        detail => anyhow::bail!("{detail}"),
     }
 }
 
 fn daemon_bin() -> anyhow::Result<PathBuf> {
     let exe = std::env::current_exe().context("cannot locate the app executable")?;
-    let name = if cfg!(windows) {
+    let bin = exe.with_file_name(if cfg!(windows) {
         "tbt-daemon.exe"
     } else {
         "tbt-daemon"
-    };
-    let bin = exe.with_file_name(name);
+    });
     if !bin.is_file() {
         anyhow::bail!(
             "tbt-daemon was not found next to the app at {}",
@@ -52,63 +74,9 @@ fn daemon_bin() -> anyhow::Result<PathBuf> {
     Ok(bin)
 }
 
-fn run_local(action: &str) -> anyhow::Result<()> {
-    let bin = daemon_bin()?;
-    let output = std::process::Command::new(bin)
-        .args(["statusline", action])
-        .output()
-        .context("cannot run tbt-daemon statusline")?;
-    if output.status.success() {
-        return Ok(());
-    }
-    let detail = String::from_utf8_lossy(&output.stderr);
-    let detail = detail.trim();
-    if detail.is_empty() {
-        anyhow::bail!("tbt-daemon statusline failed");
-    }
-    anyhow::bail!("{detail}");
-}
-
-#[cfg(target_os = "linux")]
-async fn run_portal(action: &str) -> anyhow::Result<()> {
-    use std::collections::HashMap;
-    use std::os::fd::BorrowedFd;
-
-    use ashpd::flatpak::{Flatpak, SpawnFlags, SpawnOptions};
-    use futures_lite::StreamExt;
-
-    let portal = Flatpak::new().await?;
-    let mut exits = portal.receive_spawn_exited().await?;
-    let argv = [crate::background::DAEMON_COMMAND, "statusline", action];
-    let pid = portal
-        .spawn(
-            "/",
-            &argv,
-            HashMap::<u32, BorrowedFd<'_>>::new(),
-            HashMap::new(),
-            SpawnFlags::NoNetwork | SpawnFlags::LatestVersion,
-            SpawnOptions::default(),
-        )
-        .await?;
-    while let Some((exited_pid, status)) = exits.next().await {
-        if exited_pid == pid {
-            if status == 0 {
-                return Ok(());
-            }
-            anyhow::bail!("tbt-daemon statusline failed (exit {status})");
-        }
-    }
-    anyhow::bail!("tbt-daemon statusline exited unexpectedly");
-}
-
-#[cfg(not(target_os = "linux"))]
-async fn run_portal(_action: &str) -> anyhow::Result<()> {
-    anyhow::bail!("running tbt-daemon through the portal is only available on Linux");
-}
-
 #[cfg(test)]
 mod tests {
-    use super::command_installed;
+    use super::{command_installed, flatpak_snippet};
 
     #[test]
     fn command_installed_detects_tbt_statusline() {
@@ -122,9 +90,17 @@ mod tests {
             r#"{"statusLine":{"type":"command","command":"powerline"}}"#
         ));
         assert!(!command_installed(
+            r#"{"statusLine":{"type":"command","command":"bash ~/.claude/statusline"}}"#
+        ));
+        assert!(!command_installed(
             r#"{"statusLine":{"type":"command","command":"statusline-extra"}}"#
         ));
         assert!(!command_installed("not json"));
         assert!(!command_installed(r#"{"statusLine":"command"}"#));
+    }
+
+    #[test]
+    fn flatpak_snippet_is_detected_as_installed() {
+        assert!(command_installed(&flatpak_snippet()));
     }
 }

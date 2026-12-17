@@ -168,7 +168,17 @@ fn shell(command: &str) -> Command {
     cmd
 }
 
+fn refuse_in_flatpak(dry_run: bool) -> anyhow::Result<()> {
+    if !dry_run && tbt_core::sandbox::in_flatpak() {
+        bail!(
+            "~/.claude is read-only inside the Flatpak; add the statusLine entry shown in the app's Settings > General to ~/.claude/settings.json yourself"
+        );
+    }
+    Ok(())
+}
+
 pub fn install(dry_run: bool, out: &mut impl Write) -> anyhow::Result<()> {
+    refuse_in_flatpak(dry_run)?;
     let home = std::env::home_dir().context("cannot determine the home directory")?;
     let config_dir =
         paths::app_dir(XdgDir::Config).context("cannot determine the config directory")?;
@@ -283,6 +293,7 @@ fn install_into(
 }
 
 pub fn uninstall(dry_run: bool, out: &mut impl Write) -> anyhow::Result<()> {
+    refuse_in_flatpak(dry_run)?;
     let home = std::env::home_dir().context("cannot determine the home directory")?;
     let config_dir =
         paths::app_dir(XdgDir::Config).context("cannot determine the config directory")?;

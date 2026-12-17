@@ -54,7 +54,10 @@ impl LimitsData {
             .filter(|r| r.status == LimitStatus::Rejected)
             .cloned()
             .collect();
-        let capture_off = rows.is_empty() && current.is_empty() && !statusline::capture_installed();
+        let capture_off = !current
+            .iter()
+            .any(|c| c.harness == HarnessId::CLAUDE_CODE && c.status == LimitStatus::Ok)
+            && !statusline::capture_installed();
 
         let starts = bucket_starts(filter.range, filter.bucket, tz);
         let mut groups: HashMap<(HarnessId, String), Vec<&LimitRow>> = HashMap::new();
@@ -77,13 +80,13 @@ impl LimitsData {
                 .iter()
                 .filter(|r| r.status == LimitStatus::Ok)
                 .map(|r| LimitPoint {
-                    at: r.last_seen,
+                    at: r.first_seen,
                     used: r.used_bp,
                     resets_at: r.resets_at,
                 })
                 .collect();
             points.sort_by_key(|p| p.at);
-            let (values, resets) = series_for_window(&points, &starts);
+            let (values, resets) = series_for_window(&points, &starts, filter.range.end, now);
             let name = format!(
                 "{} · {}",
                 harness_label(&first.harness),
@@ -107,7 +110,7 @@ impl LimitsData {
             let rejected: Vec<Timestamp> = group
                 .iter()
                 .filter(|r| r.status == LimitStatus::Rejected)
-                .map(|r| r.last_seen)
+                .map(|r| r.first_seen)
                 .collect();
             marks.extend(hit_marks(&starts, &rejected));
         }
@@ -142,31 +145,44 @@ impl LimitsData {
     }
 }
 
-fn series_for_window(points: &[LimitPoint], starts: &[Timestamp]) -> (Vec<f64>, Vec<(usize, f64)>) {
-    let mut values = Vec::with_capacity(starts.len());
-    let mut resets = Vec::new();
-    let mut i = 0usize;
-    let mut prev = 0.0f64;
-    for &b in starts {
-        while i < points.len() && points[i].at <= b {
-            i += 1;
-        }
-        let last = i.checked_sub(1).and_then(|k| points.get(k));
-        let v = match last {
-            None => 0.0,
-            Some(p) if p.resets_at.is_some_and(|r| r <= b) => 0.0,
-            Some(p) => p.used.unwrap_or(0) as f64 / 100.0,
+fn series_for_window(
+    points: &[LimitPoint],
+    starts: &[Timestamp],
+    end: Timestamp,
+    now: Timestamp,
+) -> (Vec<f64>, Vec<(usize, f64)>) {
+    let pct = |p: &LimitPoint| f64::from(p.used.unwrap_or(0)) / 100.0;
+    let values = starts
+        .iter()
+        .enumerate()
+        .map(|(k, &lo)| {
+            let hi = starts.get(k + 1).copied().unwrap_or(end);
+            let held = points
+                .iter()
+                .rfind(|p| p.at <= lo)
+                .filter(|p| p.resets_at.is_none_or(|r| r > lo))
+                .map_or(0.0, pct);
+            points
+                .iter()
+                .filter(|p| p.at > lo && p.at < hi)
+                .map(pct)
+                .fold(held, f64::max)
+        })
+        .collect();
+    let mut resets: Vec<(usize, f64)> = Vec::new();
+    for (i, p) in points.iter().enumerate() {
+        let Some(r) = p.resets_at.filter(|r| *r <= now && *r < end) else {
+            continue;
         };
-        if v == 0.0
-            && prev > 0.0
-            && let Some(r) = last.and_then(|p| p.resets_at)
-            && r <= b
-            && let Some(bucket) = bucket_index(starts, r)
-        {
-            resets.push((bucket, offset_in_bucket(starts, bucket, r)));
+        if points.get(i + 1).is_some_and(|n| n.resets_at == Some(r)) {
+            continue;
         }
-        values.push(v);
-        prev = v;
+        if let Some(bucket) = bucket_index(starts, r) {
+            let mark = (bucket, offset_in_bucket(starts, bucket, r));
+            if !resets.contains(&mark) {
+                resets.push(mark);
+            }
+        }
     }
     (values, resets)
 }
@@ -328,7 +344,7 @@ impl LimitsPage {
 
         if sections.is_empty() {
             return ui::status_message(
-                "No usage limits yet — they appear once Claude Code reports them",
+                "No usage limits yet. They appear once Claude Code or Codex reports them.",
                 cx,
             )
             .into_any_element();
@@ -423,7 +439,7 @@ fn render_hits(hits: &[LimitRow], tz: &TimeZone, cx: &App) -> AnyElement {
         .iter()
         .map(|h| {
             vec![
-                fmt_local(h.last_seen, tz).into_any_element(),
+                fmt_local(h.first_seen, tz).into_any_element(),
                 harness_label(&h.harness).into_any_element(),
                 window_label(&h.limit_id, h.window_minutes).into_any_element(),
                 h.resets_at
@@ -469,14 +485,15 @@ mod tests {
         assert_eq!(window_label("nocolon", 0), "nocolon");
     }
 
+    fn hours(n: usize) -> Vec<Timestamp> {
+        (0..n)
+            .map(|h| ts(&format!("2026-01-01T{h:02}:00:00Z")))
+            .collect()
+    }
+
     #[test]
-    fn values_hold_until_next_sample_and_drop_at_reset() {
-        let starts = vec![
-            ts("2026-01-01T00:00:00Z"),
-            ts("2026-01-01T01:00:00Z"),
-            ts("2026-01-01T02:00:00Z"),
-            ts("2026-01-01T03:00:00Z"),
-        ];
+    fn buckets_show_the_highest_value_and_drop_after_reset() {
+        let starts = hours(4);
         let points = vec![
             point(
                 "2026-01-01T00:30:00Z",
@@ -489,31 +506,44 @@ mod tests {
                 Some("2026-01-01T05:15:00Z"),
             ),
         ];
-        let (values, resets) = series_for_window(&points, &starts);
-        assert_eq!(values, vec![0.0, 50.0, 50.0, 0.0]);
-        assert_eq!(resets.len(), 1);
-        assert_eq!(resets[0].0, 2);
-        assert!((resets[0].1 - 0.5).abs() < 1e-9);
+        let (values, resets) = series_for_window(
+            &points,
+            &starts,
+            ts("2026-01-01T04:00:00Z"),
+            ts("2026-01-01T04:00:00Z"),
+        );
+        assert_eq!(values, vec![50.0, 50.0, 50.0, 10.0]);
+        assert_eq!(resets, vec![(2, 0.5)]);
     }
 
     #[test]
-    fn reset_inside_a_window_is_not_marked_until_the_value_drops() {
-        let starts = vec![
-            ts("2026-01-01T00:00:00Z"),
-            ts("2026-01-01T01:00:00Z"),
-            ts("2026-01-01T02:00:00Z"),
-        ];
+    fn reset_inside_a_bucket_is_marked_once_and_future_resets_are_not() {
+        let starts = hours(3);
         let points = vec![
+            point(
+                "2026-01-01T00:10:00Z",
+                Some(2000),
+                Some("2026-01-01T00:45:00Z"),
+            ),
             point(
                 "2026-01-01T00:30:00Z",
                 Some(5000),
                 Some("2026-01-01T00:45:00Z"),
             ),
-            point("2026-01-01T01:15:00Z", Some(1000), None),
+            point(
+                "2026-01-01T01:15:00Z",
+                Some(1000),
+                Some("2026-01-01T09:00:00Z"),
+            ),
         ];
-        let (values, resets) = series_for_window(&points, &starts);
-        assert_eq!(values, vec![0.0, 0.0, 10.0]);
-        assert!(resets.is_empty());
+        let (values, resets) = series_for_window(
+            &points,
+            &starts,
+            ts("2026-01-01T03:00:00Z"),
+            ts("2026-01-01T03:00:00Z"),
+        );
+        assert_eq!(values, vec![50.0, 10.0, 10.0]);
+        assert_eq!(resets, vec![(0, 0.75)]);
     }
 
     #[test]
