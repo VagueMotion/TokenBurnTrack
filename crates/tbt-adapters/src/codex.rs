@@ -4,7 +4,9 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
-use tbt_core::jsonl::{FileCursor, JsonlLine, JsonlReader, ReadStart};
+use tbt_core::jsonl::{
+    FileCursor, JsonlLine, JsonlReader, RECENT_TAIL_BYTES, ReadStart, tail_lines,
+};
 use tbt_core::{
     Cursor, HarnessAdapter, HarnessId, LimitSample, LimitStatus, MessageKind, MessageRecord,
     MessageRole, PREVIEW_MAX_CHARS, ParseWarning, ReadBatch, Result, SessionUpsert, SourceKind,
@@ -60,6 +62,25 @@ impl HarnessAdapter for CodexAdapter {
     fn read(&self, src: &SourceRef, cursor: &Cursor) -> Result<ReadBatch> {
         read_rollout(HarnessId::CODEX, src, cursor)
     }
+
+    fn has_limits(&self) -> bool {
+        true
+    }
+
+    fn read_recent_limits(&self, src: &SourceRef) -> Result<Vec<LimitSample>> {
+        recent_rollout_limits(HarnessId::CODEX, src)
+    }
+}
+
+pub(crate) fn recent_rollout_limits(
+    harness: HarnessId,
+    src: &SourceRef,
+) -> Result<Vec<LimitSample>> {
+    let mut batch = Builder::new(harness, src, State::default());
+    for line in tail_lines(&src.path, RECENT_TAIL_BYTES)? {
+        batch.line(&line);
+    }
+    Ok(batch.limits)
 }
 
 pub(crate) fn read_rollout(

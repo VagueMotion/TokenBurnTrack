@@ -201,6 +201,7 @@ fn run(cli: Cli) -> anyhow::Result<()> {
     tracing::info!(data_dir = %data_dir.display(), once = cli.once, "tbt-daemon starting");
 
     let interval = config.sync_interval_minutes;
+    let limits_interval = config.limits_interval_minutes;
     let mut loaded = config.clone();
     let mut collector = Collector::builtin(data_dir.clone(), config);
     if cli.once {
@@ -210,7 +211,7 @@ fn run(cli: Cli) -> anyhow::Result<()> {
 
     let first = cli.trigger.map_or(RunTrigger::Startup, RunTrigger::from);
     let (_stop_tx, stop_rx) = crossbeam_channel::bounded::<()>(1);
-    scheduler::run_loop(interval, first, &stop_rx, |trigger| {
+    scheduler::run_loop(interval, limits_interval, first, &stop_rx, |job| {
         match load_config(cli.config.as_deref()) {
             Ok(fresh) if fresh != loaded => {
                 tracing::info!("config changed; reloading");
@@ -220,9 +221,18 @@ fn run(cli: Cli) -> anyhow::Result<()> {
             Ok(_) => {}
             Err(e) => tracing::warn!("config reload failed, keeping the previous one: {e:#}"),
         }
-        if let Err(e) = run_once(&collector, trigger) {
-            tracing::error!("ingest run failed: {e:#}");
-            eprintln!("tbt-daemon: {e:#}");
+        match job {
+            scheduler::Job::Sync(trigger) => {
+                if let Err(e) = run_once(&collector, trigger) {
+                    tracing::error!("ingest run failed: {e:#}");
+                    eprintln!("tbt-daemon: {e:#}");
+                }
+            }
+            scheduler::Job::Limits => {
+                if let Err(e) = collector.refresh_limits() {
+                    tracing::warn!("limits refresh failed: {e:#}");
+                }
+            }
         }
     });
     Ok(())

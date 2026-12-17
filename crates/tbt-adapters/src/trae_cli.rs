@@ -1,6 +1,8 @@
 use std::path::PathBuf;
 
-use tbt_core::{Cursor, HarnessAdapter, HarnessId, ReadBatch, Result, SourceKind, SourceRef};
+use tbt_core::{
+    Cursor, HarnessAdapter, HarnessId, LimitSample, ReadBatch, Result, SourceKind, SourceRef,
+};
 
 use crate::{codex, discover, models};
 
@@ -52,6 +54,14 @@ impl HarnessAdapter for TraeCliAdapter {
             }
         }
         Ok(batch)
+    }
+
+    fn has_limits(&self) -> bool {
+        true
+    }
+
+    fn read_recent_limits(&self, src: &SourceRef) -> Result<Vec<LimitSample>> {
+        codex::recent_rollout_limits(HarnessId::TRAE_CLI, src)
     }
 }
 

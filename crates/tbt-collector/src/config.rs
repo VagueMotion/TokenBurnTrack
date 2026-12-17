@@ -5,12 +5,14 @@ use tbt_core::PrivacyLevel;
 
 pub const CONFIG_FILE: &str = "config.toml";
 pub const DEFAULT_SYNC_INTERVAL_MINUTES: u32 = 60;
+pub const DEFAULT_LIMITS_INTERVAL_MINUTES: u32 = 5;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct CollectorConfig {
     pub privacy: PrivacyLevel,
     pub sync_interval_minutes: u32,
+    pub limits_interval_minutes: u32,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub data_dir: Option<PathBuf>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -27,6 +29,7 @@ impl Default for CollectorConfig {
         CollectorConfig {
             privacy: PrivacyLevel::default(),
             sync_interval_minutes: DEFAULT_SYNC_INTERVAL_MINUTES,
+            limits_interval_minutes: DEFAULT_LIMITS_INTERVAL_MINUTES,
             data_dir: None,
             raw_json_retention_days: None,
             generic_jsonl: Vec::new(),
@@ -172,6 +175,7 @@ glob = "*.jsonl"
         let cfg = CollectorConfig {
             privacy: PrivacyLevel::Off,
             sync_interval_minutes: 15,
+            limits_interval_minutes: 2,
             data_dir: Some(dir.path().join("data")),
             raw_json_retention_days: Some(7),
             generic_jsonl: vec![toml::Value::Table(generic)],

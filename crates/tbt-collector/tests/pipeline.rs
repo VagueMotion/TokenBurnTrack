@@ -72,6 +72,30 @@ fn second_run_skips_unchanged_sources() {
 }
 
 #[test]
+fn refresh_limits_stores_recent_limits_without_ingesting_usage() {
+    let env = Env::with_fixtures(&[CLAUDE_FIXTURES]);
+    env.install_tbt_data("limits/claude_code.jsonl");
+    let collector = env.claude_collector();
+
+    let first = collector.refresh_limits().unwrap().unwrap();
+    assert!(first.samples_new > 0, "{first:?}");
+    let db = env.db();
+    let count = |sql: &str| db.query_row(sql, [], |r| r.get::<_, i64>(0)).unwrap();
+    assert_eq!(count("SELECT count(*) FROM usage_event"), 0);
+    let samples = count("SELECT count(*) FROM limit_sample");
+    assert_eq!(
+        count("SELECT count(*) FROM limit_sample WHERE status = 'rejected'"),
+        1
+    );
+
+    assert_eq!(collector.refresh_limits().unwrap().unwrap().samples_new, 0);
+    let report = run(&collector);
+    assert!(report.errors.is_empty(), "{:?}", report.errors);
+    assert_eq!(report.events_new as i64, claude_golden_total());
+    assert_eq!(count("SELECT count(*) FROM limit_sample"), samples);
+}
+
+#[test]
 fn limit_samples_from_spool_and_rejections() {
     let env = Env::with_fixtures(&[CLAUDE_FIXTURES]);
     env.install_tbt_data("limits/claude_code.jsonl");

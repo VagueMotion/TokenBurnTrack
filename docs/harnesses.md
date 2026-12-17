@@ -32,8 +32,8 @@ The *Limits* page shows how much of each subscription limit is used, over time.
   session logs, so they are read with everything else, including history.
 - **Claude Code** reports its 5-hour and weekly limits (and a gateway spend limit) only to
   its status line, and only for Pro, Max and Ultra plans. Click *Turn on capture* on the
-  Limits page, tick *Settings → General → Capture Claude Code usage limits*, or run
-  `tbt-daemon statusline install`. This sets `statusLine` in `~/.claude/settings.json` to
+  Limits page, tick *Capture usage limits* on Claude Code under *Settings → Harnesses*,
+  or run `tbt-daemon statusline install`. This sets `statusLine` in `~/.claude/settings.json` to
   run `tbt-daemon statusline`, after saving a copy of the file as
   `claude_settings.json.bak` in the TokenBurnTrack config folder. It is the only file
   outside its own folders that TokenBurnTrack writes, and only when you turn this on. A

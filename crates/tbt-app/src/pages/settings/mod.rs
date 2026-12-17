@@ -99,6 +99,7 @@ struct ConfigState {
 
 struct GeneralInputs {
     interval: Entity<InputState>,
+    limits_interval: Entity<InputState>,
     retention: Entity<InputState>,
     data_dir: Entity<InputState>,
     privacy: PrivacyLevel,
@@ -108,11 +109,6 @@ struct GeneralInputs {
     autostart_pending: bool,
     minimize_to_tray: bool,
     errors: Vec<String>,
-}
-
-struct CaptureState {
-    on: bool,
-    pending: bool,
 }
 
 pub struct SettingsPage {
@@ -132,7 +128,6 @@ pub struct SettingsPage {
     import_busy: bool,
     config: ConfigState,
     general: GeneralInputs,
-    capture: CaptureState,
     generic_editor: Entity<TextareaState>,
     generic_check: Option<Result<Checked, String>>,
     export_path: Entity<InputState>,
@@ -198,6 +193,7 @@ impl SettingsPage {
         let form = GeneralForm::from_config(config.loaded.as_ref().unwrap_or(&Default::default()));
         let general = GeneralInputs {
             interval: input(window, cx, "60"),
+            limits_interval: input(window, cx, "5"),
             retention: input(window, cx, "30"),
             data_dir: input(window, cx, "default"),
             privacy: form.privacy,
@@ -209,6 +205,7 @@ impl SettingsPage {
             errors: Vec::new(),
         };
         set(&general.interval, &form.sync_interval, window, cx);
+        set(&general.limits_interval, &form.limits_interval, window, cx);
         set(&general.retention, &form.retention_days, window, cx);
         set(&general.data_dir, &form.data_dir, window, cx);
 
@@ -257,10 +254,6 @@ impl SettingsPage {
             import_busy: false,
             config,
             general,
-            capture: CaptureState {
-                on: crate::statusline::capture_installed(),
-                pending: false,
-            },
             generic_editor,
             generic_check: None,
             export_path,
@@ -564,6 +557,7 @@ impl SettingsPage {
         let form = GeneralForm {
             privacy: g.privacy,
             sync_interval: value(&g.interval, cx),
+            limits_interval: value(&g.limits_interval, cx),
             data_dir: value(&g.data_dir, cx),
             retention_enabled: g.retention_on,
             retention_days: value(&g.retention, cx),
@@ -742,29 +736,6 @@ impl SettingsPage {
             })
             .ok();
         });
-    }
-
-    fn set_limit_capture(&mut self, on: bool, cx: &mut Context<Self>) {
-        self.capture.pending = true;
-        self.info("Updating the Claude Code status line…", cx);
-        self.run_side(
-            move || crate::statusline::set_capture(on),
-            move |this, result, cx| {
-                this.capture.pending = false;
-                this.capture.on = crate::statusline::capture_installed();
-                match result {
-                    Ok(()) if on => this.info(
-                        "Capture is on. Limits appear after Claude Code's next reply and the next sync.",
-                        cx,
-                    ),
-                    Ok(()) => this.info("Capture is off. Your previous status line is restored.", cx),
-                    Err(e) => this.error(format!("Could not change the status line: {e:#}"), cx),
-                }
-                this.app_state
-                    .update(cx, |_, cx| cx.emit(AppStateEvent::DataChanged));
-            },
-            cx,
-        );
     }
 
     fn remember_autostart(&mut self, on: bool, cx: &mut Context<Self>) {

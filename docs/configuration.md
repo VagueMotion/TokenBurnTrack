@@ -6,6 +6,7 @@ on macOS and Windows). Every field is optional.
 ```toml
 privacy = "metadata_only"        # off | metadata_only | truncated_preview
 sync_interval_minutes = 60       # app scheduler and long-running daemon
+limits_interval_minutes = 5      # usage limits only, between syncs
 # data_dir = "/path/to/data"     # default: $XDG_DATA_HOME/tokenburntrack
 # raw_json_retention_days = 30   # drop the stored raw usage JSON of events older than N days
 check_for_updates = true         # app asks GitHub for the latest release at startup
@@ -85,7 +86,11 @@ The scheduled `tbt-daemon` does not see variables exported by your shell; see
 ## Sync and prices
 
 While the app is open it syncs at startup, every `sync_interval_minutes` on the hour
-grid, and on *Sync now*. Set `TBT_WATCH=1` to also sync shortly after log files change.
+grid, and on *Sync now*. In between, every `limits_interval_minutes` it reads only the
+end of recently changed Claude Code and Codex logs and stores just their usage limits, so
+the Limits page stays current without a full sync. The long-running `tbt-daemon` does
+the same; a daemon started by a systemd timer, launchd or Task Scheduler (`--once`)
+refreshes limits only with each scheduled sync. Set `TBT_WATCH=1` to also sync shortly after log files change.
 
 Prices come from the bundled table (`assets/prices.toml`), an optional LiteLLM import
 and your own overrides. Calls to models without a price count as $0; those models are

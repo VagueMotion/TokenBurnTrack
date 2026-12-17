@@ -501,3 +501,20 @@ fn custom_title_beats_later_ai_title_across_reads() {
     let second = a.read(&s, &first.next_cursor).unwrap();
     assert_eq!(second.sessions[0].title, None);
 }
+
+#[test]
+fn recent_limits_come_from_the_end_of_the_spool_and_logs() {
+    let spool = adapter()
+        .read_recent_limits(&SourceRef::new(fixture(SPOOL), SourceKind::JsonlFile))
+        .unwrap();
+    let full = read_all(&adapter(), &[fixture(SPOOL)]);
+    assert_eq!(spool, full.limits);
+    let log = adapter()
+        .read_recent_limits(&SourceRef::new(
+            fixture(RATE_LIMITED),
+            SourceKind::JsonlFile,
+        ))
+        .unwrap();
+    assert_eq!(log.len(), 1);
+    assert_eq!(log[0].status, LimitStatus::Rejected);
+}

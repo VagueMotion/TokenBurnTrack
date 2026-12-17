@@ -7,6 +7,7 @@ use gpui::{
     Subscription, Task, Window, div, prelude::*, px,
 };
 use gpui_component::button::{Button, ButtonVariants};
+use gpui_component::checkbox::Checkbox;
 use gpui_component::input::{InputEvent, Textarea, TextareaState};
 use gpui_component::scroll::ScrollableElement;
 use gpui_component::switch::Switch;
@@ -225,8 +226,11 @@ pub struct HarnessesPage {
     editor: Option<RootsEditor>,
     busy: Option<HarnessId>,
     notice: Option<Notice>,
+    capture_on: bool,
+    capture_pending: bool,
     _load: Task<()>,
     _write: Task<()>,
+    _capture: Task<()>,
     _subscription: Subscription,
 }
 
@@ -259,8 +263,11 @@ impl HarnessesPage {
             editor: None,
             busy: None,
             notice: None,
+            capture_on: crate::statusline::capture_installed(),
+            capture_pending: false,
             _load: Task::ready(()),
             _write: Task::ready(()),
+            _capture: Task::ready(()),
             _subscription: subscription,
         };
         page.reload(cx);
@@ -274,6 +281,62 @@ impl HarnessesPage {
             move || HarnessesData::load(&*data),
             |this, state, _| this.state = state,
         );
+    }
+
+    fn set_capture(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.capture_pending = true;
+        self.notice = None;
+        cx.notify();
+        self._capture = cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move { crate::statusline::set_capture(on) })
+                .await;
+            this.update(cx, |this, cx| {
+                this.capture_pending = false;
+                this.capture_on = crate::statusline::capture_installed();
+                this.notice = Some(match result {
+                    Ok(()) if on => Notice {
+                        text: "Capture is on. Limits appear after Claude Code's next reply."
+                            .to_owned(),
+                        error: false,
+                    },
+                    Ok(()) => Notice {
+                        text: "Capture is off. Your previous status line is back.".to_owned(),
+                        error: false,
+                    },
+                    Err(e) => Notice {
+                        text: format!("Could not change the status line: {e:#}"),
+                        error: true,
+                    },
+                });
+                this.app_state
+                    .update(cx, |_, cx| cx.emit(AppStateEvent::DataChanged));
+                cx.notify();
+            })
+            .ok();
+        });
+    }
+
+    fn render_capture(&self, cx: &Context<Self>) -> AnyElement {
+        v_flex()
+            .gap_1()
+            .child(
+                Checkbox::new("claude-capture-limits")
+                    .checked(self.capture_on)
+                    .disabled(self.capture_pending)
+                    .label("Capture usage limits")
+                    .on_click(cx.listener(|this, on: &bool, _, cx| this.set_capture(*on, cx))),
+            )
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(
+                        "Claude Code reports its 5-hour and weekly limits only to its status line. This adds TokenBurnTrack to statusLine in ~/.claude/settings.json; the status line you already have keeps showing, and turning it off puts it back.",
+                    ),
+            )
+            .into_any_element()
     }
 
     fn read_only(&self) -> bool {
@@ -664,6 +727,9 @@ impl HarnessesPage {
                     .child(stat("Calls", fmt_count(h.events)))
                     .child(stat("Sessions", fmt_count(h.sessions))),
             )
+            .when(h.config.id == HarnessId::CLAUDE_CODE, |d| {
+                d.child(self.render_capture(cx))
+            })
             .child(roots)
             .child(warnings)
             .into_any_element()

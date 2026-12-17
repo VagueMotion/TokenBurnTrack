@@ -647,3 +647,16 @@ fn usage_without_model_is_kept_with_warning() {
     assert_eq!(batch.warnings.len(), 1);
     assert_eq!(batch.warnings[0].line, Some(2));
 }
+
+#[test]
+fn recent_limits_end_with_the_last_values_in_the_file() {
+    let recent = adapter()
+        .read_recent_limits(&src(fixture(LONG_COMPACTED)))
+        .unwrap();
+    let full = read_all(&adapter(), &[fixture(LONG_COMPACTED)]);
+    assert!(!recent.is_empty());
+    for id in ["codex:primary", "codex:secondary"] {
+        let last = |l: &[tbt_core::LimitSample]| l.iter().rev().find(|s| s.limit_id == id).cloned();
+        assert_eq!(last(&recent), last(&full.limits));
+    }
+}

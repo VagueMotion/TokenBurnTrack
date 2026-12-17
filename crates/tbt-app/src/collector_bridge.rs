@@ -80,6 +80,7 @@ pub struct SyncCore {
     collector: Mutex<Arc<Collector>>,
     reload: Option<ConfigLoader>,
     running: AtomicBool,
+    gate: Mutex<()>,
 }
 
 impl SyncCore {
@@ -88,6 +89,7 @@ impl SyncCore {
             collector: Mutex::new(collector),
             reload: None,
             running: AtomicBool::new(false),
+            gate: Mutex::new(()),
         }
     }
 
@@ -126,6 +128,7 @@ impl SyncCore {
             return SyncResult::Skipped;
         }
         let outcome = catch_unwind(AssertUnwindSafe(|| {
+            let _gate = self.gate.lock().unwrap_or_else(|e| e.into_inner());
             self.current_collector().ingest_run(trigger)
         }));
         self.running.store(false, Ordering::Release);
@@ -135,6 +138,32 @@ impl SyncCore {
             Ok(Err(e)) => SyncResult::Failed(format!("{e:#}")),
             Err(panic) => SyncResult::Failed(format!("collector crashed: {}", panic_text(&*panic))),
         }
+    }
+
+    pub fn refresh_limits(&self) -> bool {
+        let _gate = match self.gate.try_lock() {
+            Ok(gate) => gate,
+            Err(std::sync::TryLockError::Poisoned(e)) => e.into_inner(),
+            Err(std::sync::TryLockError::WouldBlock) => return false,
+        };
+        match catch_unwind(AssertUnwindSafe(|| {
+            self.current_collector().refresh_limits()
+        })) {
+            Ok(Ok(Some(report))) => report.samples_new > 0,
+            Ok(Ok(None)) => false,
+            Ok(Err(e)) => {
+                eprintln!("limits refresh failed: {e:#}");
+                false
+            }
+            Err(panic) => {
+                eprintln!("limits refresh crashed: {}", panic_text(&*panic));
+                false
+            }
+        }
+    }
+
+    pub fn limits_interval(&self) -> u32 {
+        self.collector().config().limits_interval_minutes
     }
 
     pub fn adapter_defaults(&self) -> Vec<(HarnessId, Vec<PathBuf>)> {
@@ -380,6 +409,7 @@ impl CollectorBridge {
         bridge._tasks.push(Self::spawn_status_ticker(cx));
         if bridge.core.is_some() {
             bridge._tasks.push(Self::spawn_scheduler(cx));
+            bridge._tasks.push(Self::spawn_limits_scheduler(cx));
         }
         if bridge.watch.is_some() {
             bridge._tasks.push(Self::spawn_watch_poll(cx));
@@ -421,6 +451,33 @@ impl CollectorBridge {
                     cx.background_executor().timer(chunk).await;
                 }
                 if !run_inline(&this, RunTrigger::Hourly, cx).await {
+                    return;
+                }
+            }
+        })
+    }
+
+    fn spawn_limits_scheduler(cx: &mut Context<Self>) -> Task<()> {
+        cx.spawn(async move |this, cx| {
+            loop {
+                let Ok(Some(core)) = this.update(cx, |b, _| b.core.clone()) else {
+                    return;
+                };
+                let next = next_tick(Timestamp::now(), core.limits_interval());
+                while let Some(chunk) = sleep_chunk(Timestamp::now(), next) {
+                    cx.background_executor().timer(chunk).await;
+                }
+                let changed = cx
+                    .background_executor()
+                    .spawn(async move { core.refresh_limits() })
+                    .await;
+                let alive = this.update(cx, |b, cx| {
+                    if changed {
+                        b.app_state
+                            .update(cx, |_, cx| cx.emit(AppStateEvent::DataChanged));
+                    }
+                });
+                if alive.is_err() {
                     return;
                 }
             }

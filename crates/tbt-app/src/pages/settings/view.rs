@@ -67,11 +67,7 @@ impl SettingsPage {
                 .child(self.render_import(cx))
                 .child(self.render_prices(cx))
                 .into_any_element(),
-            Tab::General => v_flex()
-                .gap_4()
-                .child(self.render_general(cx))
-                .child(self.render_limit_capture(cx))
-                .into_any_element(),
+            Tab::General => self.render_general(cx),
             Tab::Harnesses => self.harnesses.clone().into_any_element(),
             Tab::ImportExport => v_flex()
                 .gap_4()
@@ -770,6 +766,22 @@ impl SettingsPage {
                         cx,
                     )),
             )
+            .child(
+                h_flex()
+                    .gap_3()
+                    .items_end()
+                    .child(field(
+                        "Limits refresh (minutes)",
+                        &g.limits_interval,
+                        160.,
+                        false,
+                        cx,
+                    ))
+                    .child(label(
+                        "Usage limits only; token usage keeps the sync interval",
+                        cx,
+                    )),
+            )
             .child(retention)
             .child(
                 Checkbox::new("check-updates")
@@ -842,34 +854,6 @@ impl SettingsPage {
                     )
                     .child(label("Changes take effect on the next sync.", cx)),
             )
-            .into_any_element()
-    }
-
-    fn render_limit_capture(&self, cx: &mut Context<Self>) -> AnyElement {
-        let c = &self.capture;
-        let settings = crate::statusline::settings_path()
-            .map(|p| p.display().to_string())
-            .unwrap_or_else(|| "~/.claude/settings.json".to_owned());
-        ui::card("Claude Code usage limits", cx)
-            .child(ui::muted_text(
-                "Claude Code reports its 5-hour and weekly limits only to its status line. Capture adds TokenBurnTrack to that status line; the status line you already have keeps showing. Codex limits need no setup.",
-                cx,
-            ))
-            .child(
-                Checkbox::new("capture-limits")
-                    .checked(c.on)
-                    .disabled(c.pending)
-                    .label("Capture Claude Code usage limits")
-                    .on_click(cx.listener(|this, checked: &bool, _, cx| {
-                        this.set_limit_capture(*checked, cx)
-                    })),
-            )
-            .child(ui::muted_text(
-                format!(
-                    "Changes statusLine in {settings}. A copy of the old file is kept in the TokenBurnTrack config folder, and turning capture off puts your previous status line back."
-                ),
-                cx,
-            ))
             .into_any_element()
     }
 

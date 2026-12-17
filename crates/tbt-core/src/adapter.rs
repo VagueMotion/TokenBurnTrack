@@ -12,6 +12,14 @@ pub trait HarnessAdapter: Send + Sync {
     fn default_roots(&self) -> Vec<PathBuf>;
     fn discover(&self, roots: &[PathBuf]) -> Result<Vec<SourceRef>>;
     fn read(&self, src: &SourceRef, cursor: &Cursor) -> Result<ReadBatch>;
+
+    fn has_limits(&self) -> bool {
+        false
+    }
+
+    fn read_recent_limits(&self, _src: &SourceRef) -> Result<Vec<LimitSample>> {
+        Ok(Vec::new())
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]

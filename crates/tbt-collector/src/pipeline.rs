@@ -3,7 +3,7 @@ use std::fmt;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use crossbeam_channel::{Receiver, Sender};
 use jiff::Timestamp;
@@ -149,6 +149,12 @@ impl RunOutcome {
     }
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LimitsReport {
+    pub sources_read: u64,
+    pub samples_new: u64,
+}
+
 pub struct Collector {
     data_dir: PathBuf,
     registry: Registry,
@@ -230,6 +236,56 @@ impl Collector {
         drop(lock);
         self.notify(&report.finished_event());
         Ok(RunOutcome::Finished(report))
+    }
+
+    pub fn refresh_limits(&self) -> anyhow::Result<Option<LimitsReport>> {
+        let lock = match CollectorLock::try_acquire(&self.data_dir)? {
+            LockAttempt::Acquired(lock) => lock,
+            LockAttempt::Busy => return Ok(None),
+        };
+        let mut store = Store::open(&self.db_path())?;
+        let resolved = self.registry.resolve(&mut store)?;
+        let window = i64::from(self.config.limits_interval_minutes.max(5)) * 2;
+        let since =
+            SystemTime::now() - Duration::from_secs(u64::try_from(window * 60).unwrap_or(600));
+        let mut report = LimitsReport::default();
+        for r in resolved
+            .iter()
+            .filter(|r| r.enabled && r.adapter.has_limits())
+        {
+            let sources = match guarded(|| r.adapter.discover(&r.roots)) {
+                Ok(s) => with_spool(r, &self.data_dir, s),
+                Err(e) => {
+                    tracing::warn!(harness = %r.id, "limits refresh: discover failed: {e}");
+                    continue;
+                }
+            };
+            for src in sources {
+                let recent = std::fs::metadata(&src.path)
+                    .and_then(|m| m.modified())
+                    .is_ok_and(|t| t >= since);
+                if !recent {
+                    continue;
+                }
+                let samples = match guarded(|| r.adapter.read_recent_limits(&src)) {
+                    Ok(s) => s,
+                    Err(e) => {
+                        tracing::warn!(source = %src.path.display(), "limits refresh failed: {e}");
+                        continue;
+                    }
+                };
+                report.sources_read += 1;
+                if samples.is_empty() {
+                    continue;
+                }
+                let mut tx = store.begin_source_tx(&r.id, &src.path)?;
+                report.samples_new += tx.insert_limit_samples(&samples)? as u64;
+                tx.commit()?;
+            }
+        }
+        drop(lock);
+        tracing::debug!(?report, "limits refreshed");
+        Ok(Some(report))
     }
 
     fn run_locked(&self, trigger: RunTrigger) -> anyhow::Result<RunReport> {
@@ -393,17 +449,11 @@ fn read_adapter(r: &ResolvedAdapter, db_path: &Path, tx: &Sender<Msg>) {
         Ok(s) => s,
         Err(e) => return fail(None, format!("cannot open the store: {e}")),
     };
-    let mut discovered = match guarded(|| r.adapter.discover(&r.roots)) {
+    let discovered = match guarded(|| r.adapter.discover(&r.roots)) {
         Ok(s) => s,
         Err(e) => return fail(None, format!("discover failed: {e}")),
     };
-    if r.id == HarnessId::CLAUDE_CODE {
-        let data_dir = db_path.parent().unwrap_or(Path::new("."));
-        let spool = paths::spool_path(data_dir, r.id.as_str());
-        if spool.is_file() && !discovered.iter().any(|s| s.path == spool) {
-            discovered.push(SourceRef::new(spool, SourceKind::JsonlFile));
-        }
-    }
+    let discovered = with_spool(r, db_path.parent().unwrap_or(Path::new(".")), discovered);
     let known: HashSet<PathBuf> = match store.known_sources(&r.id) {
         Ok(k) => k.into_iter().collect(),
         Err(e) => return fail(None, format!("cannot list known sources: {e}")),
@@ -458,6 +508,16 @@ fn read_adapter(r: &ResolvedAdapter, db_path: &Path, tx: &Sender<Msg>) {
             return;
         }
     }
+}
+
+fn with_spool(r: &ResolvedAdapter, data_dir: &Path, mut sources: Vec<SourceRef>) -> Vec<SourceRef> {
+    if r.id == HarnessId::CLAUDE_CODE {
+        let spool = paths::spool_path(data_dir, r.id.as_str());
+        if spool.is_file() && !sources.iter().any(|s| s.path == spool) {
+            sources.push(SourceRef::new(spool, SourceKind::JsonlFile));
+        }
+    }
+    sources
 }
 
 fn guarded<T>(f: impl FnOnce() -> tbt_core::Result<T>) -> Result<T, String> {
