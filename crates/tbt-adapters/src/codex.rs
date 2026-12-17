@@ -100,6 +100,9 @@ pub(crate) fn read_rollout(
             State::default()
         }
     };
+    if !state.limits {
+        state = State::default();
+    }
 
     let mut reader = JsonlReader::open(&src.path, &state.file)?;
     match reader.start() {
@@ -107,6 +110,7 @@ pub(crate) fn read_rollout(
         ReadStart::Continue => {}
         ReadStart::Fresh | ReadStart::Restarted(_) => state = State::default(),
     }
+    state.limits = true;
 
     let mut batch = Builder::new(harness, src, state);
     batch.warnings = warnings;
@@ -149,6 +153,8 @@ struct State {
     last_total: Option<TokenCounts>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     open_calls: Vec<(String, String)>,
+    #[serde(default)]
+    limits: bool,
 }
 
 fn is_false(b: &bool) -> bool {

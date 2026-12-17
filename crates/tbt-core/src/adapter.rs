@@ -43,6 +43,7 @@ pub enum SourceKind {
     JsonlFile,
     JsonFile,
     Sqlite,
+    LimitSpool,
 }
 
 #[derive(Debug, Clone, Default)]

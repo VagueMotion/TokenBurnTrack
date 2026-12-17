@@ -72,6 +72,9 @@ impl HarnessAdapter for ClaudeCodeAdapter {
                 State::default()
             }
         };
+        if !state.limits {
+            state = State::default();
+        }
 
         let mut reader = JsonlReader::open(&src.path, &state.file)?;
         match reader.start() {
@@ -79,6 +82,7 @@ impl HarnessAdapter for ClaudeCodeAdapter {
             ReadStart::Continue => {}
             ReadStart::Fresh | ReadStart::Restarted(_) => state = State::default(),
         }
+        state.limits = true;
 
         let mut batch = Builder::new(src, state);
         batch.warnings = warnings;
@@ -118,6 +122,8 @@ struct State {
     title_rank: u8,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     open_tool_uses: Vec<(String, String)>,
+    #[serde(default)]
+    limits: bool,
 }
 
 fn is_zero(n: &u8) -> bool {
@@ -172,6 +178,7 @@ impl Usage {
 struct Builder<'a> {
     src: &'a SourceRef,
     state: State,
+    spool: bool,
     subagent_file: bool,
     path_session: (String, Option<String>),
     current: Option<usize>,
@@ -196,6 +203,7 @@ impl<'a> Builder<'a> {
         Builder {
             src,
             state,
+            spool: src.kind == SourceKind::LimitSpool,
             subagent_file,
             path_session,
             current: None,
@@ -221,9 +229,7 @@ impl<'a> Builder<'a> {
         let Some(obj) = value.as_object() else {
             return self.warn(line, "line is not a JSON object");
         };
-        if obj.get("v").and_then(Value::as_i64) == Some(1)
-            && obj.get("at").and_then(Value::as_str).is_some()
-        {
+        if self.spool {
             return self.spool(line, obj);
         }
         let Some(kind) = str_field(obj, "type") else {

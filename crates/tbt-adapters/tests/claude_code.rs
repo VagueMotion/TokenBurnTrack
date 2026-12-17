@@ -30,9 +30,26 @@ fn src(path: impl Into<PathBuf>) -> SourceRef {
     SourceRef::new(path, SourceKind::JsonlFile)
 }
 
+fn read_with_spool(roots: &[&str]) -> tbt_core::ReadBatch {
+    let logs: Vec<PathBuf> = roots
+        .iter()
+        .filter(|r| **r != SPOOL)
+        .map(|r| fixture(r))
+        .collect();
+    let mut batch = read_all(&adapter(), &logs);
+    if roots.contains(&SPOOL) {
+        let spool = read_to_end(&adapter(), &spool_src(), &Cursor::empty());
+        merge(&mut batch, spool);
+    }
+    batch
+}
+
+fn spool_src() -> SourceRef {
+    SourceRef::new(fixture(SPOOL), SourceKind::LimitSpool)
+}
+
 fn golden(name: &str, roots: &[&str]) -> tbt_core::ReadBatch {
-    let roots: Vec<PathBuf> = roots.iter().map(|r| fixture(r)).collect();
-    let batch = read_all(&adapter(), &roots);
+    let batch = read_with_spool(roots);
     assert_unique_dedup_keys(&batch);
     insta::assert_yaml_snapshot!(name, Projection::of(&batch));
     batch
@@ -504,10 +521,8 @@ fn custom_title_beats_later_ai_title_across_reads() {
 
 #[test]
 fn recent_limits_come_from_the_end_of_the_spool_and_logs() {
-    let spool = adapter()
-        .read_recent_limits(&SourceRef::new(fixture(SPOOL), SourceKind::JsonlFile))
-        .unwrap();
-    let full = read_all(&adapter(), &[fixture(SPOOL)]);
+    let spool = adapter().read_recent_limits(&spool_src()).unwrap();
+    let full = read_with_spool(&[SPOOL]);
     assert_eq!(spool, full.limits);
     let log = adapter()
         .read_recent_limits(&SourceRef::new(

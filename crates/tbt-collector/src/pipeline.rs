@@ -511,10 +511,10 @@ fn read_adapter(r: &ResolvedAdapter, db_path: &Path, tx: &Sender<Msg>) {
 }
 
 fn with_spool(r: &ResolvedAdapter, data_dir: &Path, mut sources: Vec<SourceRef>) -> Vec<SourceRef> {
-    if r.id == HarnessId::CLAUDE_CODE {
+    if r.adapter.has_limits() {
         let spool = paths::spool_path(data_dir, r.id.as_str());
         if spool.is_file() && !sources.iter().any(|s| s.path == spool) {
-            sources.push(SourceRef::new(spool, SourceKind::JsonlFile));
+            sources.push(SourceRef::new(spool, SourceKind::LimitSpool));
         }
     }
     sources
