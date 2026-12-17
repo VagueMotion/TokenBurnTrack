@@ -15,8 +15,7 @@ fn command_installed(text: &str) -> bool {
         .get("statusLine")
         .and_then(|entry| entry.get("command"))
         .and_then(Value::as_str)
-        .map(str::trim_end)
-        .is_some_and(|command| command.contains("tbt-daemon") && command.ends_with(" statusline"))
+        .is_some_and(|command| command.contains("tbt-daemon") && command.contains("statusline"))
 }
 
 pub fn capture_installed() -> bool {
@@ -26,19 +25,6 @@ pub fn capture_installed() -> bool {
     std::fs::read_to_string(path)
         .ok()
         .is_some_and(|text| command_installed(&text))
-}
-
-pub fn flatpak_snippet() -> String {
-    let entry = serde_json::json!({
-        "statusLine": {
-            "type": "command",
-            "command": format!(
-                "flatpak run --command=tbt-daemon {} statusline",
-                tbt_core::APP_ID
-            ),
-        }
-    });
-    serde_json::to_string_pretty(&entry).unwrap_or_default()
 }
 
 pub fn set_capture(on: bool) -> anyhow::Result<()> {
@@ -76,7 +62,7 @@ fn daemon_bin() -> anyhow::Result<PathBuf> {
 
 #[cfg(test)]
 mod tests {
-    use super::{command_installed, flatpak_snippet};
+    use super::command_installed;
 
     #[test]
     fn command_installed_detects_tbt_statusline() {
@@ -89,6 +75,9 @@ mod tests {
         assert!(!command_installed(
             r#"{"statusLine":{"type":"command","command":"powerline"}}"#
         ));
+        assert!(command_installed(
+            r#"{"statusLine":{"type":"command","command":"input=$(cat); printf '%s\\n' \"$input\" | flatpak run --command=tbt-daemon io.VagueMotion.TokenBurnTrack statusline --no-chain >/dev/null 2>&1 & printf '%s\\n' \"$input\" | sh -c 'orca'"}}"#
+        ));
         assert!(!command_installed(
             r#"{"statusLine":{"type":"command","command":"bash ~/.claude/statusline"}}"#
         ));
@@ -97,10 +86,5 @@ mod tests {
         ));
         assert!(!command_installed("not json"));
         assert!(!command_installed(r#"{"statusLine":"command"}"#));
-    }
-
-    #[test]
-    fn flatpak_snippet_is_detected_as_installed() {
-        assert!(command_installed(&flatpak_snippet()));
     }
 }

@@ -5,8 +5,8 @@ use gpui::{
     AnyElement, App, Context, Entity, Hsla, IntoElement, ParentElement, Render, Styled,
     Subscription, Task, Window, div, hsla, prelude::*, px,
 };
-use gpui_component::button::Button;
-use gpui_component::{ActiveTheme, StyledExt, h_flex, v_flex};
+use gpui_component::button::{Button, ButtonVariants};
+use gpui_component::{ActiveTheme, Disableable, Sizable, StyledExt, h_flex, v_flex};
 use jiff::{Timestamp, tz::TimeZone};
 use tbt_core::{HarnessId, LimitStatus};
 use tbt_store::{LimitCurrent, LimitRow, QueryFilter};
@@ -32,9 +32,11 @@ struct LimitPoint {
     resets_at: Option<Timestamp>,
 }
 
+type LimitKey = (HarnessId, String, u32);
+
 struct LimitsData {
     chart: Option<LineChart>,
-    colors: HashMap<(HarnessId, String), Hsla>,
+    colors: HashMap<LimitKey, Hsla>,
     hits: Vec<LimitRow>,
     current: Vec<LimitCurrent>,
     capture_off: bool,
@@ -56,14 +58,13 @@ impl LimitsData {
             .collect();
         let capture_off = !current
             .iter()
-            .any(|c| c.harness == HarnessId::CLAUDE_CODE && c.status == LimitStatus::Ok)
-            && !statusline::capture_installed();
+            .any(|c| c.harness == HarnessId::CLAUDE_CODE && c.status == LimitStatus::Ok);
 
         let starts = bucket_starts(filter.range, filter.bucket, tz);
-        let mut groups: HashMap<(HarnessId, String), Vec<&LimitRow>> = HashMap::new();
+        let mut groups: HashMap<LimitKey, Vec<&LimitRow>> = HashMap::new();
         for r in &rows {
             groups
-                .entry((r.harness.clone(), r.limit_id.clone()))
+                .entry((r.harness.clone(), r.limit_id.clone(), r.window_minutes))
                 .or_default()
                 .push(r);
         }
@@ -73,9 +74,15 @@ impl LimitsData {
         let mut series = Vec::new();
         let mut colors = HashMap::new();
         let mut marks: Vec<ChartMark> = Vec::new();
-        for (ix, key) in keys.iter().enumerate() {
+        for key in &keys {
             let group = &groups[key];
             let first = group[0];
+            let rejected: Vec<Timestamp> = group
+                .iter()
+                .filter(|r| r.status == LimitStatus::Rejected)
+                .map(|r| r.first_seen)
+                .collect();
+            marks.extend(hit_marks(&starts, &rejected));
             let mut points: Vec<LimitPoint> = group
                 .iter()
                 .filter(|r| r.status == LimitStatus::Ok)
@@ -85,6 +92,9 @@ impl LimitsData {
                     resets_at: r.resets_at,
                 })
                 .collect();
+            if points.is_empty() {
+                continue;
+            }
             points.sort_by_key(|p| p.at);
             let (values, resets) = series_for_window(&points, &starts, filter.range.end, now);
             let name = format!(
@@ -92,7 +102,7 @@ impl LimitsData {
                 harness_label(&first.harness),
                 window_label(&first.limit_id, first.window_minutes)
             );
-            let color = categorical(ix);
+            let color = categorical(series.len());
             colors.insert(key.clone(), color);
             series.push(Series {
                 name: name.into(),
@@ -107,12 +117,6 @@ impl LimitsData {
                     dashed: true,
                 });
             }
-            let rejected: Vec<Timestamp> = group
-                .iter()
-                .filter(|r| r.status == LimitStatus::Rejected)
-                .map(|r| r.first_seen)
-                .collect();
-            marks.extend(hit_marks(&starts, &rejected));
         }
 
         let chart = if series.is_empty() || starts.is_empty() {
@@ -217,13 +221,14 @@ fn offset_in_bucket(starts: &[Timestamp], bucket: usize, ts: Timestamp) -> f64 {
 
 fn window_label(limit_id: &str, window_minutes: u32) -> String {
     match window_minutes {
-        300 => "5-hour".to_owned(),
-        10080 => "weekly".to_owned(),
         0 => limit_id
             .split_once(':')
             .map(|(_, rest)| rest.replace('_', " "))
             .unwrap_or_else(|| limit_id.to_owned()),
-        minutes => format!("{minutes}-min"),
+        10_080 => "weekly".to_owned(),
+        m if m % 1440 == 0 => format!("{}-day", m / 1440),
+        m if m % 60 == 0 => format!("{}-hour", m / 60),
+        m => format!("{m}-min"),
     }
 }
 
@@ -238,7 +243,10 @@ pub struct LimitsPage {
     data: Arc<dyn DataSource>,
     state: Loadable<LimitsData>,
     hover: Hover,
+    capture_pending: bool,
+    capture_error: Option<String>,
     _load: Task<()>,
+    _capture: Task<()>,
     _subscription: Subscription,
 }
 
@@ -258,11 +266,32 @@ impl LimitsPage {
             data,
             state: Loadable::Loading,
             hover: Hover::default(),
+            capture_pending: false,
+            capture_error: None,
             _load: Task::ready(()),
+            _capture: Task::ready(()),
             _subscription: subscription,
         };
         page.reload(cx);
         page
+    }
+
+    fn turn_on_capture(&mut self, cx: &mut Context<Self>) {
+        self.capture_pending = true;
+        self.capture_error = None;
+        cx.notify();
+        self._capture = cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move { crate::statusline::set_capture(true) })
+                .await;
+            this.update(cx, |this, cx| {
+                this.capture_pending = false;
+                this.capture_error = result.err().map(|e| format!("{e:#}"));
+                this.reload(cx);
+            })
+            .ok();
+        });
     }
 
     fn reload(&mut self, cx: &mut Context<Self>) {
@@ -290,6 +319,42 @@ impl Render for LimitsPage {
 }
 
 impl LimitsPage {
+    fn render_capture_off_card(&self, cx: &mut Context<Self>) -> AnyElement {
+        let on = statusline::capture_installed();
+        let text = if on {
+            "Capture is on. Claude Code's 5-hour and weekly limits appear after its next reply and the next sync."
+        } else {
+            "Claude Code reports its 5-hour and weekly limits only to its status line. Turning capture on adds TokenBurnTrack to that status line in ~/.claude/settings.json; the status line you have now keeps showing."
+        };
+        ui::card("Claude Code limits are not recorded yet", cx)
+            .min_w(px(320.))
+            .max_w(px(560.))
+            .child(ui::muted_text(text, cx))
+            .children(self.capture_error.as_ref().map(|e| {
+                div()
+                    .text_sm()
+                    .text_color(cx.theme().danger)
+                    .child(format!("Could not turn capture on: {e}"))
+            }))
+            .when(!on, |card| {
+                card.child(
+                    h_flex().child(
+                        Button::new("limits-capture-on")
+                            .small()
+                            .primary()
+                            .disabled(self.capture_pending)
+                            .label(if self.capture_pending {
+                                "Turning on…"
+                            } else {
+                                "Turn on capture"
+                            })
+                            .on_click(cx.listener(|this, _, _, cx| this.turn_on_capture(cx))),
+                    ),
+                )
+            })
+            .into_any_element()
+    }
+
     fn render_ready(&self, d: &LimitsData, cx: &mut Context<Self>) -> AnyElement {
         let tz = self.app_state.read(cx).tz();
         let now = data::now();
@@ -305,13 +370,13 @@ impl LimitsPage {
         for c in &current {
             let color = d
                 .colors
-                .get(&(c.harness.clone(), c.limit_id.clone()))
+                .get(&(c.harness.clone(), c.limit_id.clone(), c.window_minutes))
                 .copied()
                 .unwrap_or_else(|| harness_color(&c.harness));
             now_cards.push(render_now_card(c, color, &tz, now, cx));
         }
         if d.capture_off {
-            now_cards.push(render_capture_off_card(self.app_state.clone(), cx));
+            now_cards.push(self.render_capture_off_card(cx));
         }
 
         let mut sections: Vec<AnyElement> = Vec::new();
@@ -411,23 +476,6 @@ fn render_now_card(
         .into_any_element()
 }
 
-fn render_capture_off_card(app_state: Entity<AppState>, cx: &App) -> AnyElement {
-    ui::card("Capture Claude Code limits", cx)
-        .min_w(px(320.))
-        .child(ui::muted_text(
-            "Usage limits are read from the Claude Code status line. Enabling capture adds one small block to ~/.claude/settings.json; nothing else changes.",
-            cx,
-        ))
-        .child(
-            Button::new("limits-open-settings")
-                .label("Open Settings")
-                .on_click(move |_, _, cx| {
-                    app_state.update(cx, |state, cx| state.open_settings(cx));
-                }),
-        )
-        .into_any_element()
-}
-
 fn render_hits(hits: &[LimitRow], tz: &TimeZone, cx: &App) -> AnyElement {
     let cols = [
         Col::fixed("When", 150.),
@@ -482,6 +530,8 @@ mod tests {
         assert_eq!(window_label("claude:seven_day", 10_080), "weekly");
         assert_eq!(window_label("claude:spend_weekly", 0), "spend weekly");
         assert_eq!(window_label("x:y", 45), "45-min");
+        assert_eq!(window_label("codex:primary", 43_200), "30-day");
+        assert_eq!(window_label("codex:primary", 120), "2-hour");
         assert_eq!(window_label("nocolon", 0), "nocolon");
     }
 

@@ -112,7 +112,6 @@ struct GeneralInputs {
 
 struct CaptureState {
     on: bool,
-    confirm: bool,
     pending: bool,
 }
 
@@ -260,7 +259,6 @@ impl SettingsPage {
             general,
             capture: CaptureState {
                 on: crate::statusline::capture_installed(),
-                confirm: false,
                 pending: false,
             },
             generic_editor,
@@ -747,7 +745,6 @@ impl SettingsPage {
     }
 
     fn set_limit_capture(&mut self, on: bool, cx: &mut Context<Self>) {
-        self.capture.confirm = false;
         self.capture.pending = true;
         self.info("Updating the Claude Code status line…", cx);
         self.run_side(

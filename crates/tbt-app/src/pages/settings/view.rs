@@ -850,99 +850,27 @@ impl SettingsPage {
         let settings = crate::statusline::settings_path()
             .map(|p| p.display().to_string())
             .unwrap_or_else(|| "~/.claude/settings.json".to_owned());
-        let card = ui::card("Claude Code usage limits", cx).child(ui::muted_text(
-            "Claude Code reports its 5-hour and weekly limits only to its status line. To record them, TokenBurnTrack runs as the status line and passes the input on to the status line you already have, so it keeps showing. Codex limits are read from its logs and need no setup.",
-            cx,
-        ));
-        if tbt_core::sandbox::in_flatpak() {
-            let snippet = crate::statusline::flatpak_snippet();
-            let copy = snippet.clone();
-            return card
-                .child(ui::muted_text(
-                    format!(
-                        "The Flatpak cannot change {settings}. To turn capture on, add this to it yourself. It replaces a status line you already have."
-                    ),
-                    cx,
-                ))
-                .child(
-                    div()
-                        .p_2()
-                        .rounded_md()
-                        .bg(cx.theme().muted)
-                        .font_family("monospace")
-                        .text_xs()
-                        .child(snippet),
-                )
-                .child(
-                    h_flex()
-                        .gap_3()
-                        .items_center()
-                        .child(
-                            Button::new("copy-statusline")
-                                .small()
-                                .outline()
-                                .label("Copy")
-                                .on_click(move |_, _, cx| {
-                                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(
-                                        copy.clone(),
-                                    ))
-                                }),
-                        )
-                        .child(label(
-                            if c.on { "Capture is on." } else { "Capture is off." },
-                            cx,
-                        )),
-                )
-                .into_any_element();
-        }
-        if c.confirm {
-            return card
-                .child(ui::muted_text(
-                    format!(
-                        "This changes statusLine in {settings} and keeps a copy of the old file as settings.json.bak next to it. Turning capture off restores your previous status line."
-                    ),
-                    cx,
-                ))
-                .child(
-                    h_flex()
-                        .gap_2()
-                        .child(
-                            Button::new("capture-confirm")
-                                .small()
-                                .primary()
-                                .label("Change settings.json")
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.set_limit_capture(true, cx)
-                                })),
-                        )
-                        .child(
-                            Button::new("capture-cancel")
-                                .small()
-                                .ghost()
-                                .label("Cancel")
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.capture.confirm = false;
-                                    cx.notify();
-                                })),
-                        ),
-                )
-                .into_any_element();
-        }
-        card.child(
-            Checkbox::new("capture-limits")
-                .checked(c.on)
-                .disabled(c.pending)
-                .label("Capture Claude Code usage limits")
-                .on_click(cx.listener(|this, checked: &bool, _, cx| {
-                    if *checked {
-                        this.capture.confirm = true;
-                        cx.notify();
-                    } else {
-                        this.set_limit_capture(false, cx);
-                    }
-                })),
-        )
-        .into_any_element()
+        ui::card("Claude Code usage limits", cx)
+            .child(ui::muted_text(
+                "Claude Code reports its 5-hour and weekly limits only to its status line. Capture adds TokenBurnTrack to that status line; the status line you already have keeps showing. Codex limits need no setup.",
+                cx,
+            ))
+            .child(
+                Checkbox::new("capture-limits")
+                    .checked(c.on)
+                    .disabled(c.pending)
+                    .label("Capture Claude Code usage limits")
+                    .on_click(cx.listener(|this, checked: &bool, _, cx| {
+                        this.set_limit_capture(*checked, cx)
+                    })),
+            )
+            .child(ui::muted_text(
+                format!(
+                    "Changes statusLine in {settings}. A copy of the old file is kept in the TokenBurnTrack config folder, and turning capture off puts your previous status line back."
+                ),
+                cx,
+            ))
+            .into_any_element()
     }
 
     fn render_generic(&self, cx: &mut Context<Self>) -> AnyElement {

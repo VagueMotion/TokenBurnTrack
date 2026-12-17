@@ -72,6 +72,8 @@ enum Command {
 struct StatusLineArgs {
     #[command(subcommand)]
     action: Option<StatusLineAction>,
+    #[arg(long, help = "Only record limits; do not run the previous status line")]
+    no_chain: bool,
 }
 
 #[derive(Debug, Subcommand)]

@@ -178,3 +178,48 @@ fn limit_current_roundtrips_values() {
     assert_eq!(row.resets_at, Some(ts("2026-01-01T10:05:00Z")));
     assert_eq!(row.plan.as_deref(), Some("pro"));
 }
+
+#[test]
+fn limit_series_carries_in_the_value_in_effect_at_range_start() {
+    let mut db = Db::new();
+    insert(
+        &mut db,
+        &HarnessId::CODEX,
+        "/a.jsonl",
+        &[
+            LimitSample {
+                used_bp: Some(100),
+                resets_at: Some(ts("2026-01-01T12:00:00Z")),
+                ..sample("codex:primary", 300, "2026-01-01T08:00:00Z")
+            },
+            LimitSample {
+                used_bp: Some(200),
+                resets_at: Some(ts("2026-01-30T00:00:00Z")),
+                ..sample("codex:primary", 43_200, "2026-01-02T08:00:00Z")
+            },
+            LimitSample {
+                used_bp: Some(300),
+                resets_at: Some(ts("2026-01-30T00:00:00Z")),
+                ..sample("codex:primary", 43_200, "2026-01-03T08:00:00Z")
+            },
+            LimitSample {
+                status: LimitStatus::Rejected,
+                ..sample("codex:primary", 43_200, "2026-01-04T08:00:00Z")
+            },
+        ],
+    );
+    let today = range("2026-01-05T00:00:00Z", "2026-01-06T00:00:00Z");
+    let rows = db
+        .store
+        .limit_series(&filter(today, vec![HarnessId::CODEX]))
+        .unwrap();
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(rows[0].used_bp, Some(300));
+    assert_eq!(rows[0].window_minutes, 43_200);
+    assert!(
+        db.store
+            .limit_series(&filter(today, vec![HarnessId::CLAUDE_CODE]))
+            .unwrap()
+            .is_empty()
+    );
+}

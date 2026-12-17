@@ -125,10 +125,10 @@ shows the command:
 flatpak override --user --filesystem=/path/to/logs:ro io.VagueMotion.TokenBurnTrack
 ```
 
-The Flatpak cannot change `~/.claude/settings.json`, so capturing Claude Code usage
-limits is set up by hand: *Settings → General* shows the `statusLine` entry to add (it
-runs `flatpak run --command=tbt-daemon io.VagueMotion.TokenBurnTrack statusline`) and
-replaces a status line you already have.
+Inside `~/.claude` the sandbox can write only `settings.json`, used when you turn on
+capturing Claude Code usage limits. The status line then runs
+`flatpak run --command=tbt-daemon io.VagueMotion.TokenBurnTrack statusline` next to a
+status line you already have, which keeps running on the host.
 
 `tbt-daemon install` does not work inside the sandbox. To collect while the app is
 closed, turn on *Settings → General → Collect while closed*: it asks the desktop's

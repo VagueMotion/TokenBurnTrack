@@ -782,11 +782,18 @@ pub(crate) fn limit_series(conn: &Connection, filter: &QueryFilter) -> Result<Ve
     let mut p = Params::default();
     let start = p.push_ts(filter.range.start);
     let end = p.push_ts(filter.range.end);
+    let start_second = p.push(filter.range.start.as_second());
     let sql = format!(
         "SELECT harness_id, limit_id, window_minutes, first_seen, last_seen, resets_at,
                 used_bp, status, plan
          FROM limit_sample
-         WHERE last_seen >= {start} AND first_seen < {end}{}
+         WHERE ((last_seen >= {start} AND first_seen < {end})
+                OR id IN (SELECT id FROM (
+                    SELECT id, resets_at, row_number() OVER (
+                        PARTITION BY harness_id, limit_id, window_minutes
+                        ORDER BY first_seen DESC, id DESC) AS rn
+                    FROM limit_sample WHERE first_seen < {start} AND status = 'ok')
+                  WHERE rn = 1 AND (resets_at = 0 OR resets_at > {start_second}))){}
          ORDER BY first_seen, id",
         p.harness_in("harness_id", &filter.harnesses)
     );

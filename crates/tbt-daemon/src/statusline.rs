@@ -10,13 +10,14 @@ use tbt_store::paths;
 use crate::{StatusLineAction, StatusLineArgs};
 
 pub const PREV_FILE: &str = "claude_statusline_prev.json";
+pub const BACKUP_FILE: &str = "claude_settings.json.bak";
 const SPOOL_HARNESS: &str = "claude_code";
 const CAPTURE_BUDGET_MS: u64 = 50;
 
 pub fn run(args: &StatusLineArgs) -> anyhow::Result<()> {
     match args.action {
         None => {
-            capture();
+            capture(!args.no_chain);
             Ok(())
         }
         Some(StatusLineAction::Install { dry_run }) => {
@@ -28,11 +29,13 @@ pub fn run(args: &StatusLineArgs) -> anyhow::Result<()> {
     }
 }
 
-fn capture() {
+fn capture(chain: bool) {
     let mut input = Vec::new();
     let _ = std::io::stdin().read_to_end(&mut input);
     let data_dir = resolve_data_dir();
-    let prev = paths::app_dir(XdgDir::Config).map(|d| d.join(PREV_FILE));
+    let prev = paths::app_dir(XdgDir::Config)
+        .map(|d| d.join(PREV_FILE))
+        .filter(|_| chain);
     let mut out = std::io::stdout().lock();
     run_capture_chain(&input, data_dir.as_deref(), prev.as_deref(), &mut out);
 }
@@ -138,7 +141,7 @@ fn chain(input: &[u8], prev: &Path, out: &mut impl Write) -> anyhow::Result<()> 
         return Ok(());
     };
     let command = command.trim();
-    if command.is_empty() {
+    if command.is_empty() || is_ours(command) {
         return Ok(());
     }
     let mut child = shell(command)
@@ -168,21 +171,18 @@ fn shell(command: &str) -> Command {
     cmd
 }
 
-fn refuse_in_flatpak(dry_run: bool) -> anyhow::Result<()> {
-    if !dry_run && tbt_core::sandbox::in_flatpak() {
-        bail!(
-            "~/.claude is read-only inside the Flatpak; add the statusLine entry shown in the app's Settings > General to ~/.claude/settings.json yourself"
-        );
-    }
-    Ok(())
-}
-
 pub fn install(dry_run: bool, out: &mut impl Write) -> anyhow::Result<()> {
-    refuse_in_flatpak(dry_run)?;
     let home = std::env::home_dir().context("cannot determine the home directory")?;
     let config_dir =
         paths::app_dir(XdgDir::Config).context("cannot determine the config directory")?;
-    install_into(&home, &config_dir, &statusline_command()?, dry_run, out)
+    install_into(
+        &home,
+        &config_dir,
+        &statusline_command()?,
+        tbt_core::sandbox::in_flatpak(),
+        dry_run,
+        out,
+    )
 }
 
 fn statusline_command() -> anyhow::Result<String> {
@@ -200,7 +200,7 @@ fn statusline_command() -> anyhow::Result<String> {
 
 #[cfg(unix)]
 fn shell_quote(path: &Path) -> String {
-    format!("'{}'", path.display().to_string().replace('\'', r"'\''"))
+    sh_quote(&path.display().to_string())
 }
 
 #[cfg(windows)]
@@ -208,25 +208,51 @@ fn shell_quote(path: &Path) -> String {
     format!("\"{}\"", path.display().to_string().replace('"', r#"\""#))
 }
 
+fn sh_quote(text: &str) -> String {
+    format!("'{}'", text.replace('\'', r"'\''"))
+}
+
+fn is_ours(command: &str) -> bool {
+    command.contains("tbt-daemon") && command.contains("statusline")
+}
+
+fn entry_command(entry: Option<&Value>) -> Option<&str> {
+    entry
+        .and_then(|e| e.get("command"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|c| !c.is_empty())
+}
+
+fn side_by_side(base: &str, prev: &str) -> String {
+    format!(
+        r#"input=$(cat); printf '%s\n' "$input" | {base} --no-chain >/dev/null 2>&1 & printf '%s\n' "$input" | sh -c {}"#,
+        sh_quote(prev)
+    )
+}
+
+fn read_settings(path: &Path) -> anyhow::Result<Option<String>> {
+    match std::fs::read_to_string(path) {
+        Ok(text) => Ok(Some(text)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e).with_context(|| format!("cannot read {}", path.display())),
+    }
+}
+
 fn install_into(
     home: &Path,
     config_dir: &Path,
-    command: &str,
+    base: &str,
+    side_by_side_prev: bool,
     dry_run: bool,
     out: &mut impl Write,
 ) -> anyhow::Result<()> {
     let claude_dir = home.join(".claude");
     let settings_path = claude_dir.join("settings.json");
-    let backup_path = claude_dir.join("settings.json.bak");
+    let backup_path = config_dir.join(BACKUP_FILE);
     let prev_path = config_dir.join(PREV_FILE);
 
-    let existing = match std::fs::read_to_string(&settings_path) {
-        Ok(text) => Some(text),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
-        Err(e) => {
-            return Err(e).with_context(|| format!("cannot read {}", settings_path.display()));
-        }
-    };
+    let existing = read_settings(&settings_path)?;
     let mut settings: Map<String, Value> = match &existing {
         Some(text) => serde_json::from_str(text).with_context(|| {
             format!(
@@ -236,23 +262,30 @@ fn install_into(
         })?,
         None => Map::new(),
     };
-    let previous = settings.get("statusLine").cloned();
-    let reinstall = previous
-        .as_ref()
-        .and_then(|entry| entry.get("command"))
-        .and_then(Value::as_str)
-        == Some(command);
-    let mut entry = match settings.get("statusLine") {
-        Some(Value::Object(object)) => object.clone(),
-        Some(_) => bail!(
-            "statusLine in {} is not an object; fix it and run install again",
+    let current = settings.get("statusLine").cloned();
+    let reinstall = entry_command(current.as_ref()).is_some_and(is_ours);
+    let previous = if reinstall {
+        std::fs::read_to_string(&prev_path)
+            .ok()
+            .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+            .filter(|v| !entry_command(Some(v)).is_some_and(is_ours))
+    } else {
+        current.clone()
+    };
+    let mut entry = match (&current, &previous) {
+        (Some(Value::Object(object)), _) if !reinstall => object.clone(),
+        (Some(other), _) if !reinstall => bail!(
+            "statusLine in {} is not an object ({other}); fix it and run install again",
             settings_path.display()
         ),
-        None => Map::new(),
+        (_, Some(Value::Object(object))) => object.clone(),
+        _ => Map::new(),
     };
-    if !entry.contains_key("type") {
-        entry.insert("type".to_owned(), Value::from("command"));
-    }
+    let command = match entry_command(previous.as_ref()) {
+        Some(prev) if side_by_side_prev => side_by_side(base, prev),
+        _ => base.to_owned(),
+    };
+    entry.insert("type".to_owned(), Value::from("command"));
     entry.insert("command".to_owned(), Value::from(command));
     settings.insert("statusLine".to_owned(), Value::Object(entry));
     let contents = serde_json::to_string_pretty(&Value::Object(settings))?;
@@ -277,27 +310,27 @@ fn install_into(
         return Ok(());
     }
 
-    if let Some(text) = existing.as_ref().filter(|_| !reinstall) {
-        std::fs::write(&backup_path, text)
-            .with_context(|| format!("cannot write {}", backup_path.display()))?;
-    }
     std::fs::create_dir_all(config_dir)
         .with_context(|| format!("cannot create {}", config_dir.display()))?;
     if !reinstall {
+        if let Some(text) = &existing {
+            std::fs::write(&backup_path, text)
+                .with_context(|| format!("cannot write {}", backup_path.display()))?;
+        }
         write_atomic(&prev_path, &prev_contents)?;
     }
-    std::fs::create_dir_all(&claude_dir)
-        .with_context(|| format!("cannot create {}", claude_dir.display()))?;
-    write_atomic(&settings_path, &contents)?;
-    Ok(())
+    if existing.is_none() {
+        std::fs::create_dir_all(&claude_dir)
+            .with_context(|| format!("cannot create {}", claude_dir.display()))?;
+    }
+    write_settings(&settings_path, &contents)
 }
 
 pub fn uninstall(dry_run: bool, out: &mut impl Write) -> anyhow::Result<()> {
-    refuse_in_flatpak(dry_run)?;
     let home = std::env::home_dir().context("cannot determine the home directory")?;
     let config_dir =
         paths::app_dir(XdgDir::Config).context("cannot determine the config directory")?;
-    uninstall_from(&home, &config_dir, &statusline_command()?, dry_run, out)
+    uninstall_from(&home, &config_dir, dry_run, out)
 }
 
 enum UninstallPlan {
@@ -308,23 +341,14 @@ enum UninstallPlan {
 fn uninstall_from(
     home: &Path,
     config_dir: &Path,
-    command: &str,
     dry_run: bool,
     out: &mut impl Write,
 ) -> anyhow::Result<()> {
-    let claude_dir = home.join(".claude");
-    let settings_path = claude_dir.join("settings.json");
-    let backup_path = claude_dir.join("settings.json.bak");
+    let settings_path = home.join(".claude").join("settings.json");
+    let backup_path = config_dir.join(BACKUP_FILE);
     let prev_path = config_dir.join(PREV_FILE);
 
-    let existing = match std::fs::read_to_string(&settings_path) {
-        Ok(text) => Some(text),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
-        Err(e) => {
-            return Err(e).with_context(|| format!("cannot read {}", settings_path.display()));
-        }
-    };
-    let Some(text) = existing else {
+    let Some(text) = read_settings(&settings_path)? else {
         writeln!(out, "no {} to change", settings_path.display())?;
         return Ok(());
     };
@@ -334,46 +358,30 @@ fn uninstall_from(
             settings_path.display()
         )
     })?;
+    if !entry_command(settings.get("statusLine")).is_some_and(is_ours) {
+        writeln!(
+            out,
+            "no TokenBurnTrack status line in {}; leaving it alone",
+            settings_path.display()
+        )?;
+        return Ok(());
+    }
     let saved = std::fs::read_to_string(&prev_path)
         .ok()
         .and_then(|t| serde_json::from_str::<Value>(&t).ok());
-    let plan = match &saved {
-        Some(value) if !value.is_null() => UninstallPlan::Restore(value.clone()),
-        _ => match settings.get("statusLine") {
-            Some(entry) if entry.get("command").and_then(Value::as_str) == Some(command) => {
-                UninstallPlan::Remove
-            }
-            Some(_) => {
-                writeln!(
-                    out,
-                    "statusLine in {} was not installed by TokenBurnTrack; leaving it alone",
-                    settings_path.display()
-                )?;
-                return Ok(());
-            }
-            None => {
-                writeln!(
-                    out,
-                    "no TokenBurnTrack status line in {}",
-                    settings_path.display()
-                )?;
-                return Ok(());
-            }
-        },
+    let plan = match saved {
+        Some(value) if !value.is_null() => UninstallPlan::Restore(value),
+        _ => UninstallPlan::Remove,
     };
-    let contents = match plan {
+    match plan {
         UninstallPlan::Restore(value) => {
             settings.insert("statusLine".to_owned(), value);
-            serde_json::to_string_pretty(&Value::Object(settings))?
         }
         UninstallPlan::Remove => {
-            settings = settings
-                .into_iter()
-                .filter(|(key, _)| key != "statusLine")
-                .collect();
-            serde_json::to_string_pretty(&Value::Object(settings))?
+            settings.remove("statusLine");
         }
-    };
+    }
+    let contents = serde_json::to_string_pretty(&Value::Object(settings))?;
 
     if dry_run {
         writeln!(out, "dry run: nothing is written")?;
@@ -389,9 +397,11 @@ fn uninstall_from(
         return Ok(());
     }
 
-    std::fs::write(&backup_path, text)
+    std::fs::create_dir_all(config_dir)
+        .with_context(|| format!("cannot create {}", config_dir.display()))?;
+    std::fs::write(&backup_path, &text)
         .with_context(|| format!("cannot write {}", backup_path.display()))?;
-    write_atomic(&settings_path, &contents)?;
+    write_settings(&settings_path, &contents)?;
     match std::fs::remove_file(&prev_path) {
         Ok(()) => {}
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
@@ -402,12 +412,22 @@ fn uninstall_from(
     Ok(())
 }
 
+fn write_settings(path: &Path, contents: &str) -> anyhow::Result<()> {
+    if write_atomic(path, contents).is_ok() {
+        return Ok(());
+    }
+    std::fs::write(path, contents).with_context(|| format!("cannot write {}", path.display()))
+}
+
 fn write_atomic(path: &Path, contents: &str) -> anyhow::Result<()> {
     let mut tmp = path.as_os_str().to_owned();
     tmp.push(".tmp");
     let tmp = PathBuf::from(tmp);
     std::fs::write(&tmp, contents).with_context(|| format!("cannot write {}", tmp.display()))?;
-    std::fs::rename(&tmp, path).with_context(|| format!("cannot replace {}", path.display()))?;
+    if let Err(e) = std::fs::rename(&tmp, path) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e).with_context(|| format!("cannot replace {}", path.display()));
+    }
     Ok(())
 }
 
@@ -591,6 +611,8 @@ mod tests {
         assert_eq!(String::from_utf8(out).unwrap(), "out\n");
     }
 
+    const BASE: &str = "'/opt/tbt-daemon' statusline";
+
     fn written_settings(home: &Path) -> Value {
         serde_json::from_str(
             &std::fs::read_to_string(home.join(".claude").join("settings.json")).unwrap(),
@@ -609,16 +631,9 @@ mod tests {
         )
         .unwrap();
         let mut out = Vec::new();
-        install_into(
-            home.path(),
-            config.path(),
-            "tbt statusline",
-            false,
-            &mut out,
-        )
-        .unwrap();
+        install_into(home.path(), config.path(), BASE, false, false, &mut out).unwrap();
         let settings = written_settings(home.path());
-        assert_eq!(settings["statusLine"]["command"], "tbt statusline");
+        assert_eq!(settings["statusLine"]["command"], BASE);
         assert_eq!(settings["statusLine"]["type"], "command");
         assert_eq!(settings["theme"], "dark");
         let prev: Value =
@@ -626,7 +641,7 @@ mod tests {
                 .unwrap();
         assert_eq!(prev, json!({"type": "command", "command": "orca"}));
         assert_eq!(
-            std::fs::read_to_string(home.path().join(".claude").join("settings.json.bak")).unwrap(),
+            std::fs::read_to_string(config.path().join(BACKUP_FILE)).unwrap(),
             r#"{"theme":"dark","statusLine":{"type":"command","command":"orca"}}"#
         );
     }
@@ -642,7 +657,8 @@ mod tests {
             install_into(
                 home.path(),
                 config.path(),
-                "tbt statusline",
+                BASE,
+                false,
                 false,
                 &mut Vec::new(),
             )
@@ -653,7 +669,7 @@ mod tests {
                 .unwrap();
         assert_eq!(prev, json!({"type": "command", "command": "orca"}));
         assert_eq!(
-            std::fs::read_to_string(home.path().join(".claude").join("settings.json.bak")).unwrap(),
+            std::fs::read_to_string(config.path().join(BACKUP_FILE)).unwrap(),
             original
         );
     }
@@ -663,30 +679,17 @@ mod tests {
         let home = TempDir::new().unwrap();
         let config = TempDir::new().unwrap();
         let mut out = Vec::new();
-        install_into(
-            home.path(),
-            config.path(),
-            "tbt statusline",
-            false,
-            &mut out,
-        )
-        .unwrap();
+        install_into(home.path(), config.path(), BASE, false, false, &mut out).unwrap();
         let settings = written_settings(home.path());
         assert_eq!(
             settings,
-            json!({"statusLine": {"type": "command", "command": "tbt statusline"}})
+            json!({"statusLine": {"type": "command", "command": BASE}})
         );
         let prev: Value =
             serde_json::from_str(&std::fs::read_to_string(config.path().join(PREV_FILE)).unwrap())
                 .unwrap();
         assert_eq!(prev, Value::Null);
-        assert!(
-            !home
-                .path()
-                .join(".claude")
-                .join("settings.json.bak")
-                .exists()
-        );
+        assert!(!config.path().join(BACKUP_FILE).exists());
     }
 
     #[test]
@@ -697,21 +700,15 @@ mod tests {
         let original = r#"{"statusLine":{"command":"orca"}}"#;
         std::fs::write(home.path().join(".claude").join("settings.json"), original).unwrap();
         let mut out = Vec::new();
-        install_into(home.path(), config.path(), "tbt statusline", true, &mut out).unwrap();
+        install_into(home.path(), config.path(), BASE, false, true, &mut out).unwrap();
         let text = String::from_utf8(out).unwrap();
         assert!(text.contains("dry run"));
-        assert!(text.contains("tbt statusline"));
+        assert!(text.contains(BASE));
         assert_eq!(
             std::fs::read_to_string(home.path().join(".claude").join("settings.json")).unwrap(),
             original
         );
-        assert!(
-            !home
-                .path()
-                .join(".claude")
-                .join("settings.json.bak")
-                .exists()
-        );
+        assert!(!config.path().join(BACKUP_FILE).exists());
         assert!(!config.path().join(PREV_FILE).exists());
     }
 
@@ -728,20 +725,14 @@ mod tests {
         install_into(
             home.path(),
             config.path(),
-            "tbt statusline",
+            BASE,
+            false,
             false,
             &mut Vec::new(),
         )
         .unwrap();
         let mut out = Vec::new();
-        uninstall_from(
-            home.path(),
-            config.path(),
-            "tbt statusline",
-            false,
-            &mut out,
-        )
-        .unwrap();
+        uninstall_from(home.path(), config.path(), false, &mut out).unwrap();
         let settings = written_settings(home.path());
         assert_eq!(
             settings["statusLine"],
@@ -758,20 +749,14 @@ mod tests {
         install_into(
             home.path(),
             config.path(),
-            "tbt statusline",
+            BASE,
+            false,
             false,
             &mut Vec::new(),
         )
         .unwrap();
         let mut out = Vec::new();
-        uninstall_from(
-            home.path(),
-            config.path(),
-            "tbt statusline",
-            false,
-            &mut out,
-        )
-        .unwrap();
+        uninstall_from(home.path(), config.path(), false, &mut out).unwrap();
         let settings = written_settings(home.path());
         assert!(settings.get("statusLine").is_none());
         assert!(!config.path().join(PREV_FILE).exists());
@@ -788,14 +773,7 @@ mod tests {
         )
         .unwrap();
         let mut out = Vec::new();
-        uninstall_from(
-            home.path(),
-            config.path(),
-            "tbt statusline",
-            false,
-            &mut out,
-        )
-        .unwrap();
+        uninstall_from(home.path(), config.path(), false, &mut out).unwrap();
         let settings = written_settings(home.path());
         assert_eq!(settings["statusLine"]["command"], "orca");
     }
@@ -805,15 +783,108 @@ mod tests {
         let home = TempDir::new().unwrap();
         let config = TempDir::new().unwrap();
         let mut out = Vec::new();
-        uninstall_from(
-            home.path(),
-            config.path(),
-            "tbt statusline",
-            false,
-            &mut out,
-        )
-        .unwrap();
+        uninstall_from(home.path(), config.path(), false, &mut out).unwrap();
         assert!(String::from_utf8(out).unwrap().contains("no "));
         assert!(!home.path().join(".claude").join("settings.json").exists());
+    }
+
+    #[test]
+    fn side_by_side_install_runs_the_previous_command_on_the_host() {
+        let home = TempDir::new().unwrap();
+        let config = TempDir::new().unwrap();
+        std::fs::create_dir_all(home.path().join(".claude")).unwrap();
+        std::fs::write(
+            home.path().join(".claude").join("settings.json"),
+            r#"{"statusLine":{"type":"command","command":"echo 'it''s orca'","padding":1}}"#,
+        )
+        .unwrap();
+        install_into(
+            home.path(),
+            config.path(),
+            BASE,
+            true,
+            false,
+            &mut Vec::new(),
+        )
+        .unwrap();
+        let settings = written_settings(home.path());
+        let command = settings["statusLine"]["command"].as_str().unwrap();
+        assert!(command.contains(&format!("{BASE} --no-chain")), "{command}");
+        assert_eq!(settings["statusLine"]["padding"], 1);
+        let output = Command::new("sh")
+            .arg("-c")
+            .arg(command.replace(BASE, "cat >/dev/null; true"))
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        assert_eq!(String::from_utf8_lossy(&output.stdout), "its orca\n");
+
+        install_into(
+            home.path(),
+            config.path(),
+            BASE,
+            true,
+            false,
+            &mut Vec::new(),
+        )
+        .unwrap();
+        assert_eq!(
+            written_settings(home.path())["statusLine"]["command"],
+            command
+        );
+        uninstall_from(home.path(), config.path(), false, &mut Vec::new()).unwrap();
+        assert_eq!(
+            written_settings(home.path())["statusLine"]["command"],
+            "echo 'it''s orca'"
+        );
+    }
+
+    #[test]
+    fn install_over_an_old_tbt_path_keeps_the_real_previous_statusline() {
+        let home = TempDir::new().unwrap();
+        let config = TempDir::new().unwrap();
+        std::fs::create_dir_all(home.path().join(".claude")).unwrap();
+        std::fs::write(
+            home.path().join(".claude").join("settings.json"),
+            r#"{"statusLine":{"type":"command","command":"orca"}}"#,
+        )
+        .unwrap();
+        install_into(
+            home.path(),
+            config.path(),
+            BASE,
+            false,
+            false,
+            &mut Vec::new(),
+        )
+        .unwrap();
+        let moved = "'/new/place/tbt-daemon' statusline";
+        install_into(
+            home.path(),
+            config.path(),
+            moved,
+            false,
+            false,
+            &mut Vec::new(),
+        )
+        .unwrap();
+        assert_eq!(
+            written_settings(home.path())["statusLine"]["command"],
+            moved
+        );
+        let prev: Value =
+            serde_json::from_str(&std::fs::read_to_string(config.path().join(PREV_FILE)).unwrap())
+                .unwrap();
+        assert_eq!(prev, json!({"type": "command", "command": "orca"}));
+    }
+
+    #[test]
+    fn chain_never_runs_a_tbt_command() {
+        let dir = TempDir::new().unwrap();
+        let prev = dir.path().join(PREV_FILE);
+        std::fs::write(&prev, r#"{"command":"echo tbt-daemon statusline"}"#).unwrap();
+        let mut out = Vec::new();
+        chain(b"{}", &prev, &mut out).unwrap();
+        assert!(out.is_empty());
     }
 }
