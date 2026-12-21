@@ -1,8 +1,9 @@
 use std::sync::Arc;
 
 use gpui::{
-    AnyView, App, Context, Decorations, Entity, Hsla, IntoElement, MouseButton, MouseMoveEvent,
-    ParentElement, Render, SharedString, Styled, Window, WindowControlArea, div, prelude::*, px,
+    AnyView, App, ClipboardItem, Context, Decorations, Entity, Hsla, IntoElement, MouseButton,
+    MouseMoveEvent, ParentElement, Render, SharedString, Styled, Window, WindowControlArea, div,
+    prelude::*, px,
 };
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::calendar::{Calendar, CalendarEvent, CalendarState, Date, Matcher};
@@ -632,42 +633,61 @@ impl Workspace {
         } else {
             t.muted_foreground
         };
-        h_flex()
+        let status = div()
+            .id("sync-status")
+            .debug_selector(|| "sync-status".into())
+            .flex_1()
+            .min_w_0()
+            .overflow_hidden()
+            .whitespace_nowrap()
+            .text_ellipsis()
+            .text_xs()
+            .text_color(color)
+            .child(state.sync_status(now))
+            .when_some(state.sync_tooltip(now), |d, tip| {
+                d.tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+            });
+        let sync_now = Button::new("sync-now")
+            .debug_selector(|| "sync-now".into())
+            .flex_none()
+            .small()
+            .primary()
+            .loading(state.syncing || state.daemon_busy)
+            .disabled(!state.sync_available)
+            .when(!state.sync_available, |b| {
+                b.tooltip("Sync is off: no collector is available")
+            })
+            .label("Sync now")
+            .on_click(cx.listener(|this, _, _, cx| this.sync_now(cx)));
+        let Some(error) = state.failed_sync_error().map(str::to_owned) else {
+            return h_flex()
+                .id("sidebar-sync")
+                .gap_2()
+                .items_center()
+                .px_3()
+                .py_1p5()
+                .child(status)
+                .child(sync_now)
+                .into_any_element();
+        };
+        let copy = Button::new("copy-sync-error")
+            .debug_selector(|| "copy-sync-error".into())
+            .flex_none()
+            .ghost()
+            .xsmall()
+            .icon(IconName::Copy)
+            .tooltip("Copy error")
+            .on_click(move |_, _, cx| {
+                cx.write_to_clipboard(ClipboardItem::new_string(error.clone()));
+            });
+        v_flex()
             .id("sidebar-sync")
-            .gap_2()
-            .items_center()
+            .gap_1()
             .px_3()
             .py_1p5()
-            .child(
-                div()
-                    .id("sync-status")
-                    .debug_selector(|| "sync-status".into())
-                    .flex_1()
-                    .min_w_0()
-                    .overflow_hidden()
-                    .whitespace_nowrap()
-                    .text_ellipsis()
-                    .text_xs()
-                    .text_color(color)
-                    .child(state.sync_status(now))
-                    .when_some(state.sync_tooltip(now), |d, tip| {
-                        d.tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
-                    }),
-            )
-            .child(
-                Button::new("sync-now")
-                    .debug_selector(|| "sync-now".into())
-                    .flex_none()
-                    .small()
-                    .primary()
-                    .loading(state.syncing || state.daemon_busy)
-                    .disabled(!state.sync_available)
-                    .when(!state.sync_available, |b| {
-                        b.tooltip("Sync is off: no collector is available")
-                    })
-                    .label("Sync now")
-                    .on_click(cx.listener(|this, _, _, cx| this.sync_now(cx))),
-            )
+            .child(h_flex().gap_1().items_center().child(status).child(copy))
+            .child(h_flex().justify_end().child(sync_now))
+            .into_any_element()
     }
 
     fn render_metric_toggle(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
