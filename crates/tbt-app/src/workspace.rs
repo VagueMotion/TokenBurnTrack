@@ -172,17 +172,27 @@ impl Workspace {
         .detach();
     }
 
-    fn restore_ui_state(&mut self, path: std::path::PathBuf) {
-        self.metric = ui_state::load(&path).metric;
+    fn restore_ui_state(&mut self, path: std::path::PathBuf, cx: &mut Context<Self>) {
+        let state = ui_state::load(&path);
+        self.metric = state.metric;
+        self.app_state
+            .update(cx, |s, cx| s.change_resolution(state.resolution, cx));
         self.ui_state_path = Some(path);
     }
 
     fn remember_metric(&mut self, metric: Metric, cx: &mut Context<Self>) {
         self.metric = metric;
+        self.save_ui_state(cx);
+    }
+
+    fn save_ui_state(&mut self, cx: &mut Context<Self>) {
         let Some(path) = self.ui_state_path.clone() else {
             return;
         };
-        let state = ui_state::UiState { metric };
+        let state = ui_state::UiState {
+            metric: self.metric,
+            resolution: self.app_state.read(cx).resolution,
+        };
         self.ui_save = Some(cx.background_spawn(async move {
             ui_state::save(&path, &state).ok();
         }));
@@ -209,6 +219,7 @@ impl Workspace {
                     this.detail = None;
                     cx.notify();
                 }
+                AppStateEvent::ResolutionChanged => this.save_ui_state(cx),
                 _ => {}
             },
         )
@@ -1007,7 +1018,7 @@ pub fn open_main_window(shared: Shared, start: Page, cx: &mut App) -> anyhow::Re
                 view.update(cx, |this, cx| this.persist_window_state(path, window, cx));
             }
             if let Some(path) = ui_state_path {
-                view.update(cx, |this, _| this.restore_ui_state(path));
+                view.update(cx, |this, cx| this.restore_ui_state(path, cx));
             }
             cx.new(|cx| gpui_component::Root::new(view, window, cx))
         },
@@ -1048,6 +1059,7 @@ fn until_next_day(tz: &jiff::tz::TimeZone) -> std::time::Duration {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app_state::Resolution;
     use crate::data::{self, MockData};
     use gpui::{Modifiers, TestAppContext, VisualTestContext, point};
 
@@ -1128,6 +1140,7 @@ mod tests {
             &path,
             &ui_state::UiState {
                 metric: Metric::Tokens,
+                resolution: Resolution::Min10,
             },
         )
         .unwrap();
@@ -1137,7 +1150,7 @@ mod tests {
                 let data = Arc::new(MockData::new(7, data::now()));
                 let view = cx
                     .new(|cx| Workspace::new(data, SyncSource::Mock, Page::Dashboard, window, cx));
-                view.update(cx, |this, _| this.restore_ui_state(path.clone()));
+                view.update(cx, |this, cx| this.restore_ui_state(path.clone(), cx));
                 workspace = Some(view.clone());
                 cx.new(|cx| gpui_component::Root::new(view, window, cx))
             })
@@ -1160,7 +1173,25 @@ mod tests {
         cx.simulate_click(cost, Modifiers::default());
         let task = cx.update(|_, cx| workspace.update(cx, |w, _| w.ui_save.take()));
         task.unwrap().await;
-        assert_eq!(ui_state::load(&path).metric, Metric::Cost);
+        assert_eq!(
+            ui_state::load(&path),
+            ui_state::UiState {
+                metric: Metric::Cost,
+                resolution: Resolution::Min10,
+            }
+        );
+
+        let resolution = cx.update(|_, cx| workspace.read(cx).app_state.read(cx).resolution);
+        assert_eq!(resolution, Resolution::Min10);
+        assert!(cx.debug_bounds("dashboard-harness-resolution").is_some());
+        assert!(cx.debug_bounds("dashboard-type-resolution").is_some());
+        cx.update(|_, cx| {
+            let app_state = workspace.read(cx).app_state.clone();
+            app_state.update(cx, |s, cx| s.change_resolution(Resolution::Min1, cx));
+        });
+        let task = cx.update(|_, cx| workspace.update(cx, |w, _| w.ui_save.take()));
+        task.unwrap().await;
+        assert_eq!(ui_state::load(&path).resolution, Resolution::Min1);
 
         cx.update(|window, cx| {
             workspace.update(cx, |w, cx| {

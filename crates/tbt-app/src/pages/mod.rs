@@ -6,8 +6,12 @@ pub mod session_detail;
 pub mod sessions;
 pub mod settings;
 
-use gpui::{Context, Task};
-use gpui_component::IconName;
+use gpui::{AnyElement, App, Context, Entity, InteractiveElement, IntoElement, SharedString, Task};
+use gpui_component::button::{Button, ButtonVariants};
+use gpui_component::menu::{DropdownMenu, PopupMenuItem};
+use gpui_component::{Disableable, IconName, Sizable};
+
+use crate::app_state::{AppState, Resolution};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Page {
@@ -59,6 +63,39 @@ impl Page {
             Page::Dashboard | Page::Sessions | Page::Models | Page::Projects | Page::Settings
         )
     }
+}
+
+pub fn resolution_menu(id: &'static str, app_state: &Entity<AppState>, cx: &App) -> AnyElement {
+    let state = app_state.read(cx);
+    let button = Button::new(id)
+        .debug_selector(move || id.into())
+        .small()
+        .ghost()
+        .dropdown_caret(true)
+        .tooltip("Chart resolution");
+    if !state.uses_resolution() {
+        return button.label("1 day").disabled(true).into_any_element();
+    }
+    let current = state.resolution;
+    let app_state = app_state.downgrade();
+    button
+        .label(SharedString::from(current.label()))
+        .dropdown_menu(move |mut menu, _, _| {
+            for r in Resolution::ALL {
+                let app_state = app_state.clone();
+                menu = menu.item(
+                    PopupMenuItem::new(r.label())
+                        .checked(r == current)
+                        .on_click(move |_, _, cx| {
+                            app_state
+                                .update(cx, |s, cx| s.change_resolution(r, cx))
+                                .ok();
+                        }),
+                );
+            }
+            menu
+        })
+        .into_any_element()
 }
 
 pub enum Loadable<T> {

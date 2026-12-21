@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
 use jiff::tz::TimeZone;
-use jiff::{Timestamp, ToSpan};
+use jiff::{SignedDuration, Timestamp, ToSpan};
 use tbt_core::{Hour, TimeRange};
 use tbt_store::{BucketSize, CostBucket};
 
@@ -11,6 +11,10 @@ pub fn time_zone(name: &str) -> TimeZone {
 
 pub fn bucket_start(ts: Timestamp, bucket: BucketSize, tz: &TimeZone) -> Timestamp {
     match bucket {
+        BucketSize::Minutes(_) => {
+            let size = bucket.minutes_seconds().unwrap_or(60);
+            Timestamp::from_second(ts.as_second().div_euclid(size) * size).unwrap_or(ts)
+        }
         BucketSize::Hour => Hour::containing(ts).start(),
         BucketSize::Day => ts
             .to_zoned_datetime(tz.clone())
@@ -26,6 +30,9 @@ pub fn bucket_starts(range: TimeRange, bucket: BucketSize, tz: &TimeZone) -> Vec
     while cur.timestamp() < range.end && out.len() < 10_000 {
         out.push(cur.timestamp());
         let next = match bucket {
+            BucketSize::Minutes(_) => cur.checked_add(SignedDuration::from_secs(
+                bucket.minutes_seconds().unwrap_or(60),
+            )),
             BucketSize::Hour => cur.checked_add(1.hour()),
             BucketSize::Day => cur.checked_add(1.day()),
         };
@@ -45,7 +52,7 @@ pub fn bucket_index(starts: &[Timestamp], ts: Timestamp) -> Option<usize> {
 pub fn bucket_label(ts: Timestamp, bucket: BucketSize, tz: &TimeZone) -> String {
     let z = ts.to_zoned_datetime(tz.clone());
     match bucket {
-        BucketSize::Hour => z.strftime("%H:%M").to_string(),
+        BucketSize::Minutes(_) | BucketSize::Hour => z.strftime("%H:%M").to_string(),
         BucketSize::Day => z.strftime("%b %-d").to_string(),
     }
 }
@@ -53,7 +60,7 @@ pub fn bucket_label(ts: Timestamp, bucket: BucketSize, tz: &TimeZone) -> String 
 pub fn bucket_title(ts: Timestamp, bucket: BucketSize, tz: &TimeZone) -> String {
     let z = ts.to_zoned_datetime(tz.clone());
     match bucket {
-        BucketSize::Hour => z.strftime("%a %b %-d, %H:%M").to_string(),
+        BucketSize::Minutes(_) | BucketSize::Hour => z.strftime("%a %b %-d, %H:%M").to_string(),
         BucketSize::Day => z.strftime("%a %b %-d").to_string(),
     }
 }
@@ -102,6 +109,37 @@ mod tests {
         assert_eq!(
             bucket_label(s[1], BucketSize::Hour, &TimeZone::UTC),
             "11:00"
+        );
+    }
+
+    #[test]
+    fn minute_buckets() {
+        let r = TimeRange::new(ts("2026-11-23T10:07:00Z"), ts("2026-11-23T10:30:00Z"));
+        let s = bucket_starts(r, BucketSize::Minutes(10), &TimeZone::UTC);
+        assert_eq!(
+            s,
+            vec![
+                ts("2026-11-23T10:00:00Z"),
+                ts("2026-11-23T10:10:00Z"),
+                ts("2026-11-23T10:20:00Z")
+            ]
+        );
+        assert_eq!(
+            bucket_start(
+                ts("2026-11-23T10:19:59Z"),
+                BucketSize::Minutes(10),
+                &TimeZone::UTC
+            ),
+            s[1]
+        );
+        let day = TimeRange::new(ts("2026-11-23T00:00:00Z"), ts("2026-11-24T00:00:00Z"));
+        assert_eq!(
+            bucket_starts(day, BucketSize::Minutes(1), &TimeZone::UTC).len(),
+            1440
+        );
+        assert_eq!(
+            bucket_label(s[2], BucketSize::Minutes(10), &TimeZone::UTC),
+            "10:20"
         );
     }
 

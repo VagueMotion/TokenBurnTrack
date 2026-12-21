@@ -420,8 +420,18 @@ impl QueryFilter {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum BucketSize {
+    Minutes(u8),
     Hour,
     Day,
+}
+
+impl BucketSize {
+    pub fn minutes_seconds(self) -> Option<i64> {
+        match self {
+            BucketSize::Minutes(n) => Some(i64::from(n.max(1)) * 60),
+            BucketSize::Hour | BucketSize::Day => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -652,5 +662,11 @@ mod tests {
         assert!(json.contains("\"bucket\":\"day\""));
         let back: QueryFilter = serde_json::from_str(&json).unwrap();
         assert_eq!(back, f);
+        let json = serde_json::to_string(&BucketSize::Minutes(5)).unwrap();
+        assert_eq!(json, "{\"minutes\":5}");
+        assert_eq!(
+            serde_json::from_str::<BucketSize>(&json).unwrap(),
+            BucketSize::Minutes(5)
+        );
     }
 }

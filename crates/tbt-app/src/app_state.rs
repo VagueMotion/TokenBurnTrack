@@ -4,6 +4,7 @@ use gpui::{Context, EventEmitter};
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp, ToSpan};
+use serde::{Deserialize, Serialize};
 use tbt_core::{HarnessId, SessionId, TimeRange};
 use tbt_store::{BucketSize, IngestRunSummary, QueryFilter};
 
@@ -128,6 +129,56 @@ impl DateRange {
     }
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Resolution {
+    #[serde(rename = "1m")]
+    Min1,
+    #[serde(rename = "5m")]
+    Min5,
+    #[serde(rename = "10m")]
+    Min10,
+    #[serde(rename = "15m")]
+    Min15,
+    #[serde(rename = "30m")]
+    Min30,
+    #[default]
+    #[serde(rename = "1h")]
+    Hour,
+}
+
+impl Resolution {
+    pub const ALL: [Resolution; 6] = [
+        Resolution::Min1,
+        Resolution::Min5,
+        Resolution::Min10,
+        Resolution::Min15,
+        Resolution::Min30,
+        Resolution::Hour,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Resolution::Min1 => "1 min",
+            Resolution::Min5 => "5 min",
+            Resolution::Min10 => "10 min",
+            Resolution::Min15 => "15 min",
+            Resolution::Min30 => "30 min",
+            Resolution::Hour => "1 hour",
+        }
+    }
+
+    pub fn bucket(self) -> BucketSize {
+        match self {
+            Resolution::Min1 => BucketSize::Minutes(1),
+            Resolution::Min5 => BucketSize::Minutes(5),
+            Resolution::Min10 => BucketSize::Minutes(10),
+            Resolution::Min15 => BucketSize::Minutes(15),
+            Resolution::Min30 => BucketSize::Minutes(30),
+            Resolution::Hour => BucketSize::Hour,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HarnessOption {
     pub id: HarnessId,
@@ -155,6 +206,7 @@ impl LastSync {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AppStateEvent {
     FiltersChanged,
+    ResolutionChanged,
     DataChanged,
     OpenSession(SessionId),
     CloseSession,
@@ -163,6 +215,7 @@ pub enum AppStateEvent {
 #[derive(Debug, Clone)]
 pub struct AppState {
     pub range: DateRange,
+    pub resolution: Resolution,
     pub selected: BTreeSet<HarnessId>,
     pub harnesses: Vec<HarnessOption>,
     pub time_zone: String,
@@ -186,6 +239,7 @@ impl AppState {
     pub fn new(time_zone: String) -> Self {
         AppState {
             range: DateRange::Last7Days,
+            resolution: Resolution::Hour,
             selected: BTreeSet::new(),
             harnesses: Vec::new(),
             time_zone,
@@ -203,7 +257,11 @@ impl AppState {
     }
 
     pub fn query_filter(&self, now: Timestamp) -> QueryFilter {
-        let mut f = QueryFilter::new(self.range.time_range(now, &self.tz()), self.range.bucket());
+        let bucket = match self.range.bucket() {
+            BucketSize::Hour => self.resolution.bucket(),
+            b => b,
+        };
+        let mut f = QueryFilter::new(self.range.time_range(now, &self.tz()), bucket);
         f.harnesses = self.selected.iter().cloned().collect();
         f.time_zone = self.time_zone.clone();
         f
@@ -220,6 +278,16 @@ impl AppState {
     pub fn set_range(&mut self, range: DateRange) -> bool {
         let changed = self.range != range;
         self.range = range;
+        changed
+    }
+
+    pub fn uses_resolution(&self) -> bool {
+        self.range.bucket() == BucketSize::Hour
+    }
+
+    pub fn set_resolution(&mut self, resolution: Resolution) -> bool {
+        let changed = self.resolution != resolution;
+        self.resolution = resolution;
         changed
     }
 
@@ -326,6 +394,13 @@ impl AppState {
     pub fn change_range(&mut self, range: DateRange, cx: &mut Context<Self>) {
         if self.set_range(range) {
             cx.emit(AppStateEvent::FiltersChanged);
+            cx.notify();
+        }
+    }
+
+    pub fn change_resolution(&mut self, resolution: Resolution, cx: &mut Context<Self>) {
+        if self.set_resolution(resolution) {
+            cx.emit(AppStateEvent::ResolutionChanged);
             cx.notify();
         }
     }
@@ -510,6 +585,41 @@ mod tests {
             custom.shift(1, now, &tz).unwrap().custom_days(&tz),
             Some((d(2026, 3, 4), d(2026, 3, 6)))
         );
+    }
+
+    #[test]
+    fn resolution_applies_only_to_hourly_ranges() {
+        let now = ts("2026-11-23T15:20:00Z");
+        let mut s = state();
+        assert_eq!(s.resolution, Resolution::Hour);
+        assert!(s.set_resolution(Resolution::Min5));
+        assert!(!s.set_resolution(Resolution::Min5));
+        s.set_range(DateRange::Today);
+        assert!(s.uses_resolution());
+        assert_eq!(s.query_filter(now).bucket, BucketSize::Minutes(5));
+        s.set_range(DateRange::Last7Days);
+        assert!(!s.uses_resolution());
+        assert_eq!(s.query_filter(now).bucket, BucketSize::Day);
+        let r = TimeRange::new(ts("2026-11-01T00:00:00Z"), ts("2026-11-02T12:00:00Z"));
+        s.set_range(DateRange::Custom(r));
+        assert_eq!(s.query_filter(now).bucket, BucketSize::Minutes(5));
+        s.set_resolution(Resolution::Hour);
+        assert_eq!(s.query_filter(now).bucket, BucketSize::Hour);
+    }
+
+    #[test]
+    fn resolutions_serialize_as_short_names() {
+        let names: Vec<String> = Resolution::ALL
+            .iter()
+            .map(|r| serde_json::to_string(r).unwrap())
+            .collect();
+        assert_eq!(
+            names,
+            [
+                "\"1m\"", "\"5m\"", "\"10m\"", "\"15m\"", "\"30m\"", "\"1h\""
+            ]
+        );
+        assert_eq!(Resolution::default(), Resolution::Hour);
     }
 
     #[test]

@@ -3,7 +3,7 @@ use gpui::{
 };
 use gpui_component::{ActiveTheme, StyledExt, h_flex, scroll::ScrollableElement, v_flex};
 
-pub fn card(title: impl Into<SharedString>, cx: &App) -> gpui::Div {
+fn card_frame(cx: &App) -> gpui::Div {
     let t = cx.theme();
     v_flex()
         .gap_3()
@@ -12,13 +12,32 @@ pub fn card(title: impl Into<SharedString>, cx: &App) -> gpui::Div {
         .border_1()
         .border_color(t.border)
         .bg(t.secondary.opacity(0.35))
-        .child(
-            div()
-                .text_sm()
-                .font_semibold()
-                .text_color(t.foreground)
-                .child(title.into()),
-        )
+}
+
+fn card_title(title: impl Into<SharedString>, cx: &App) -> gpui::Div {
+    div()
+        .text_sm()
+        .font_semibold()
+        .text_color(cx.theme().foreground)
+        .child(title.into())
+}
+
+pub fn card(title: impl Into<SharedString>, cx: &App) -> gpui::Div {
+    card_frame(cx).child(card_title(title, cx))
+}
+
+pub fn card_with_action(
+    title: impl Into<SharedString>,
+    action: impl IntoElement,
+    cx: &App,
+) -> gpui::Div {
+    card_frame(cx).child(
+        h_flex()
+            .justify_between()
+            .items_center()
+            .child(card_title(title, cx))
+            .child(action),
+    )
 }
 
 pub fn muted_text(text: impl Into<SharedString>, cx: &App) -> impl IntoElement {

@@ -2,6 +2,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use crate::app_state::Resolution;
 use crate::pages::dashboard::Metric;
 
 const FILE: &str = "ui_state.json";
@@ -10,6 +11,8 @@ const FILE: &str = "ui_state.json";
 pub struct UiState {
     #[serde(default)]
     pub metric: Metric,
+    #[serde(default)]
+    pub resolution: Resolution,
 }
 
 pub fn path_for_db(db: &Path) -> Option<PathBuf> {
@@ -37,6 +40,7 @@ mod tests {
         let path = path_for_db(&dir.path().join("tbt.sqlite")).unwrap();
         let state = UiState {
             metric: Metric::Tokens,
+            resolution: Resolution::Min15,
         };
         save(&path, &state).unwrap();
         assert_eq!(load(&path), state);
