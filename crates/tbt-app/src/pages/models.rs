@@ -10,7 +10,7 @@ use gpui_component::{ActiveTheme, h_flex, v_flex};
 use tbt_core::Micros;
 use tbt_store::{BucketGroup, ModelStats, QueryFilter, TokenSums};
 
-use super::{Loadable, resolution_menu, spawn_load};
+use super::{Loadable, spawn_load};
 use crate::app_state::{AppState, AppStateEvent};
 use crate::charts::format::{fmt_count, fmt_micros, fmt_pct, fmt_tokens, fmt_usd, micros_to_usd};
 use crate::charts::time::{bucket_label, bucket_starts, bucket_title, pivot, time_zone};
@@ -480,11 +480,7 @@ impl ModelsPage {
                     .gap_4()
                     .items_start()
                     .child(
-                        ui::card_with_action(
-                            "Cost by model",
-                            resolution_menu("models-cost-resolution", &self.app_state, cx),
-                            cx,
-                        )
+                        ui::card("Cost by model", cx)
                             .flex_1()
                             .min_w(px(300.))
                             .child(legend_of(&d.cost.series))
@@ -495,11 +491,7 @@ impl ModelsPage {
                             ),
                     )
                     .child(
-                        ui::card_with_action(
-                            "Tokens by model",
-                            resolution_menu("models-tokens-resolution", &self.app_state, cx),
-                            cx,
-                        )
+                        ui::card("Tokens by model", cx)
                             .flex_1()
                             .min_w(px(300.))
                             .child(legend_of(&d.tokens.series))

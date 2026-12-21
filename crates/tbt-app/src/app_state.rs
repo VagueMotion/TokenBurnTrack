@@ -167,6 +167,17 @@ impl Resolution {
         }
     }
 
+    pub fn short_label(self) -> &'static str {
+        match self {
+            Resolution::Min1 => "1m",
+            Resolution::Min5 => "5m",
+            Resolution::Min10 => "10m",
+            Resolution::Min15 => "15m",
+            Resolution::Min30 => "30m",
+            Resolution::Hour => "1h",
+        }
+    }
+
     pub fn bucket(self) -> BucketSize {
         match self {
             Resolution::Min1 => BucketSize::Minutes(1),

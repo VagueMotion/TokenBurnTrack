@@ -1,12 +1,13 @@
 use std::sync::Arc;
 
 use gpui::{
-    AnyView, App, ClipboardItem, Context, Decorations, Entity, Hsla, IntoElement, MouseButton,
-    MouseMoveEvent, ParentElement, Render, SharedString, Styled, Window, WindowControlArea, div,
-    prelude::*, px,
+    AnyElement, AnyView, App, ClipboardItem, Context, Decorations, Entity, Hsla, IntoElement,
+    MouseButton, MouseMoveEvent, ParentElement, Render, SharedString, Styled, Window,
+    WindowControlArea, div, prelude::*, px,
 };
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::calendar::{Calendar, CalendarEvent, CalendarState, Date, Matcher};
+use gpui_component::menu::{DropdownMenu, PopupMenuItem};
 use gpui_component::popover::Popover;
 use gpui_component::tooltip::Tooltip;
 use gpui_component::{
@@ -17,7 +18,7 @@ use jiff::Timestamp;
 use jiff::civil::Weekday;
 use tbt_core::{HarnessId, SessionId};
 
-use crate::app_state::{AppState, AppStateEvent, DateRange};
+use crate::app_state::{AppState, AppStateEvent, DateRange, Resolution};
 use crate::collector_bridge::{CollectorBridge, SyncSource};
 use crate::data::DataSource;
 use crate::pages::Page;
@@ -32,6 +33,8 @@ use crate::{ui_state, window_state};
 
 const REPO_URL: &str = "https://github.com/VagueMotion/TokenBurnTrack";
 const TOP_HARNESSES: usize = 3;
+const NARROW_TOP_HARNESSES: usize = 2;
+const NARROW_WINDOW: f32 = 1280.;
 const SIDEBAR_WIDTH: f32 = 200.;
 const TITLE_BAR_HEIGHT: f32 = 34.;
 const TOP_BAR_HEIGHT: f32 = 52.;
@@ -784,13 +787,18 @@ impl Workspace {
             })
     }
 
-    fn render_harness_menu(&self, state: &AppState, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_harness_menu(
+        &self,
+        state: &AppState,
+        top: usize,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let t = cx.theme();
         let (fg, muted, hover) = (t.foreground, t.muted_foreground, t.secondary_hover);
         let hidden = state
             .harnesses
             .iter()
-            .skip(TOP_HARNESSES)
+            .skip(top)
             .filter(|h| state.is_selected(&h.id))
             .count();
         let label = if hidden > 0 {
@@ -845,7 +853,39 @@ impl Workspace {
             .child(v_flex().min_w(px(180.)).gap_0p5().children(rows))
     }
 
-    fn render_top_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_resolution_menu(&self, state: &AppState) -> AnyElement {
+        let button = Button::new("resolution-menu")
+            .debug_selector(|| "resolution-menu".into())
+            .small()
+            .ghost()
+            .dropdown_caret(true)
+            .tooltip("Chart resolution");
+        if !state.uses_resolution() {
+            return button.label("1d").disabled(true).into_any_element();
+        }
+        let current = state.resolution;
+        let app_state = self.app_state.downgrade();
+        button
+            .label(current.short_label())
+            .dropdown_menu(move |mut menu, _, _| {
+                for r in Resolution::ALL {
+                    let app_state = app_state.clone();
+                    menu = menu.item(
+                        PopupMenuItem::new(r.label())
+                            .checked(r == current)
+                            .on_click(move |_, _, cx| {
+                                app_state
+                                    .update(cx, |s, cx| s.change_resolution(r, cx))
+                                    .ok();
+                            }),
+                    );
+                }
+                menu
+            })
+            .into_any_element()
+    }
+
+    fn render_top_bar(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let state = self.app_state.read(cx).clone();
         let t = cx.theme();
         let border = t.border;
@@ -887,7 +927,8 @@ impl Workspace {
                 IconName::ChevronRight,
                 1,
                 state.range.shift(1, now, &tz).is_none(),
-            ));
+            ))
+            .child(self.render_resolution_menu(&state));
         let mut chips = vec![
             self.chip(
                 "harness-all".into(),
@@ -899,7 +940,12 @@ impl Workspace {
             )
             .into_any_element(),
         ];
-        for h in state.harnesses.iter().take(TOP_HARNESSES) {
+        let top = if window.viewport_size().width < px(NARROW_WINDOW) {
+            NARROW_TOP_HARNESSES
+        } else {
+            TOP_HARNESSES
+        };
+        for h in state.harnesses.iter().take(top) {
             chips.push(
                 self.chip(
                     format!("harness-{}", h.id).into(),
@@ -912,8 +958,8 @@ impl Workspace {
                 .into_any_element(),
             );
         }
-        if state.harnesses.len() > TOP_HARNESSES {
-            chips.push(self.render_harness_menu(&state, cx).into_any_element());
+        if state.harnesses.len() > top {
+            chips.push(self.render_harness_menu(&state, top, cx).into_any_element());
         }
         let filters_apply = match (self.page, &self.settings) {
             (Page::Settings, Some(settings)) => settings.read(cx).uses_filters(),
@@ -977,7 +1023,7 @@ impl Render for Workspace {
                     .h_full()
                     .min_w_0()
                     .children(self.render_title_bar(window, cx))
-                    .child(self.render_top_bar(cx))
+                    .child(self.render_top_bar(window, cx))
                     .child(div().flex_1().min_h_0().child(page)),
             )
     }
@@ -1059,7 +1105,6 @@ fn until_next_day(tz: &jiff::tz::TimeZone) -> std::time::Duration {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::app_state::Resolution;
     use crate::data::{self, MockData};
     use gpui::{Modifiers, TestAppContext, VisualTestContext, point};
 
@@ -1183,8 +1228,7 @@ mod tests {
 
         let resolution = cx.update(|_, cx| workspace.read(cx).app_state.read(cx).resolution);
         assert_eq!(resolution, Resolution::Min10);
-        assert!(cx.debug_bounds("dashboard-harness-resolution").is_some());
-        assert!(cx.debug_bounds("dashboard-type-resolution").is_some());
+        assert!(cx.debug_bounds("resolution-menu").is_some());
         cx.update(|_, cx| {
             let app_state = workspace.read(cx).app_state.clone();
             app_state.update(cx, |s, cx| s.change_resolution(Resolution::Min1, cx));

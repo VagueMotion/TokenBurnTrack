@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use tbt_core::HarnessId;
 use tbt_store::{BucketGroup, BucketSize, KpiSummary, ModelStats, ProjectStats, QueryFilter};
 
-use super::{Loadable, resolution_menu, spawn_load};
+use super::{Loadable, spawn_load};
 use crate::app_state::{AppState, AppStateEvent};
 use crate::charts::format::{fmt_count, fmt_micros, fmt_pct, fmt_tokens, fmt_usd, micros_to_usd};
 use crate::charts::time::{
@@ -520,26 +520,14 @@ impl DashboardPage {
             .pr_3()
             .pb_4()
             .child(
-                ui::card_with_action(
-                    harness_title,
-                    resolution_menu("dashboard-harness-resolution", &self.app_state, cx),
-                    cx,
-                )
-                .child(cost_legend)
-                .child(
+                ui::card(harness_title, cx).child(cost_legend).child(
                     bar_chart(harness.clone(), self.hovers.cost.clone(), theme)
                         .w_full()
                         .h(px(240.)),
                 ),
             )
             .child(
-                ui::card_with_action(
-                    type_title,
-                    resolution_menu("dashboard-type-resolution", &self.app_state, cx),
-                    cx,
-                )
-                .child(token_legend)
-                .child(
+                ui::card(type_title, cx).child(token_legend).child(
                     line_chart(by_type.clone(), self.hovers.tokens.clone(), theme)
                         .w_full()
                         .h(px(220.)),

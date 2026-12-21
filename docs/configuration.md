@@ -56,9 +56,9 @@ resolution, in `ui_state.json` next to the database.
 ## Chart resolution
 
 For ranges of up to two days (Today, or a custom range of one or two days), the
-dropdown in the corner of each chart over time on the Dashboard and Models pages sets
-the width of each bar: 1, 5, 10, 15 or 30 minutes, or 1 hour (the default). One setting
-applies to all of these charts. Longer ranges always show one bar per day.
+resolution dropdown next to the date range in the top bar sets the width of each chart
+bar: 1, 5, 10, 15 or 30 minutes, or 1 hour (the default). Longer ranges always show one
+bar per day.
 The resolution only changes how stored events are grouped for display. It is separate
 from `sync_interval_minutes`, which sets how often logs are read, and it applies to all
 data already in the database.
