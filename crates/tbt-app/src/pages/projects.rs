@@ -247,8 +247,11 @@ impl ProjectsPage {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let subscription =
-            cx.subscribe(&app_state, |this, _, _: &AppStateEvent, cx| this.reload(cx));
+        let subscription = cx.subscribe(&app_state, |this, _, ev: &AppStateEvent, cx| {
+            if *ev != AppStateEvent::ResolutionChanged {
+                this.reload(cx);
+            }
+        });
         let mut page = ProjectsPage {
             app_state,
             data,

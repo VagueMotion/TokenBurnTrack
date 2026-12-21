@@ -11,8 +11,17 @@ const FILE: &str = "ui_state.json";
 pub struct UiState {
     #[serde(default)]
     pub metric: Metric,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "lenient")]
     pub resolution: Resolution,
+}
+
+fn lenient<'de, D, T>(d: D) -> Result<T, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Default + serde::de::DeserializeOwned,
+{
+    let value = serde_json::Value::deserialize(d)?;
+    Ok(serde_json::from_value(value).unwrap_or_default())
 }
 
 pub fn path_for_db(db: &Path) -> Option<PathBuf> {
@@ -57,5 +66,13 @@ mod tests {
         assert_eq!(load(&path), UiState::default());
         std::fs::write(&path, "{}").unwrap();
         assert_eq!(load(&path), UiState::default());
+        std::fs::write(&path, r#"{"metric":"tokens","resolution":"2h"}"#).unwrap();
+        assert_eq!(
+            load(&path),
+            UiState {
+                metric: Metric::Tokens,
+                resolution: Resolution::Hour,
+            }
+        );
     }
 }

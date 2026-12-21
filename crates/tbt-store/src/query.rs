@@ -563,7 +563,10 @@ pub(crate) fn model_stats(conn: &Connection, filter: &QueryFilter) -> Result<Vec
     let edge = |from: &str, to: &str| {
         format!(
             "SELECT e.provider, e.model, e.price_id,
-                    {OVER_TIER},
+                    CASE WHEN mp.long_context_threshold IS NOT NULL
+                          AND e.input_tokens + e.cache_write_5m_tokens + e.cache_write_1h_tokens
+                              + e.cache_read_tokens > mp.long_context_threshold
+                         THEN 1 ELSE 0 END,
                     1, e.input_tokens, e.output_tokens,
                     e.cache_write_5m_tokens + e.cache_write_1h_tokens, e.cache_read_tokens,
                     e.cost_micros
