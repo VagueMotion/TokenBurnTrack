@@ -280,6 +280,10 @@ impl AppState {
         !self.syncing && !self.daemon_busy && self.current_error().is_some()
     }
 
+    pub fn failed_sync_error(&self) -> Option<&str> {
+        self.current_error().filter(|_| self.sync_failed())
+    }
+
     pub fn sync_status(&self, now: Timestamp) -> String {
         if self.syncing {
             return "Syncing…".to_owned();
@@ -614,12 +618,20 @@ mod tests {
         )));
         assert_eq!(s.sync_status(now), "Sync failed: cannot open database");
         assert!(s.sync_failed());
+        assert_eq!(
+            s.failed_sync_error(),
+            Some("cannot open database\ncaused by: disk full")
+        );
         let tip = s.sync_tooltip(now).unwrap();
         assert!(tip.starts_with("cannot open database\ncaused by: disk full"));
         assert!(tip.ends_with("Last sync 3 min ago · +42 events"));
 
         assert!(s.apply_sync_result(&finished(0, Some("[codex] a.jsonl: permission denied"))));
         assert_eq!(s.sync_error, None);
+        assert_eq!(
+            s.failed_sync_error(),
+            Some("[codex] a.jsonl: permission denied")
+        );
         assert_eq!(
             s.sync_status(now),
             "Sync failed: [codex] a.jsonl: permission denied"
@@ -630,6 +642,7 @@ mod tests {
         );
 
         s.syncing = true;
+        assert_eq!(s.failed_sync_error(), None);
         assert!(!s.apply_sync_result(&SyncResult::Skipped));
         assert!(!s.syncing);
     }
