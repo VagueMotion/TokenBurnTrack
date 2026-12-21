@@ -320,7 +320,9 @@ impl ModelsPage {
         let subscription = cx.subscribe(&app_state, |this, _, ev: &AppStateEvent, cx| {
             if matches!(
                 ev,
-                AppStateEvent::FiltersChanged | AppStateEvent::DataChanged
+                AppStateEvent::FiltersChanged
+                    | AppStateEvent::DataChanged
+                    | AppStateEvent::ResolutionChanged
             ) {
                 this.reload(cx);
             }
