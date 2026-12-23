@@ -54,7 +54,7 @@ fn repo_resolver(conn: &Connection, roots: Vec<String>) -> Result<worktree::Reso
         .collect::<rusqlite::Result<_>>()?;
     Ok(worktree::Resolver::new(
         recorded,
-        projects.into_iter().chain(roots),
+        projects.into_iter().chain(roots).collect::<BTreeSet<_>>(),
         std::env::home_dir(),
     ))
 }
