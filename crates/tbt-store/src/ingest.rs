@@ -43,39 +43,23 @@ fn project_name(path: &str) -> Option<String> {
         .map(str::to_owned)
 }
 
-/// Reads what the worktree resolver needs from the store.
-pub(crate) struct DbLookup<'a>(pub(crate) &'a Connection);
-
-fn strings(conn: &Connection, sql: &str, args: impl rusqlite::Params) -> Result<Vec<String>> {
-    Ok(conn
-        .prepare_cached(sql)?
-        .query_map(args, |r| r.get(0))?
-        .collect::<rusqlite::Result<_>>()?)
+fn repo_resolver(conn: &Connection) -> Result<worktree::Resolver> {
+    let recorded: Vec<(String, String)> = conn
+        .prepare_cached("SELECT path, main FROM worktree")?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    let projects: Vec<String> = conn
+        .prepare_cached("SELECT path FROM project WHERE id != 0 ORDER BY path")?
+        .query_map([], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(worktree::Resolver::new(
+        recorded,
+        projects,
+        std::env::home_dir(),
+    ))
 }
 
-impl worktree::Lookup for DbLookup<'_> {
-    fn recorded(&mut self) -> Result<Vec<(String, String)>> {
-        Ok(self
-            .0
-            .prepare_cached("SELECT path, main FROM worktree")?
-            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
-            .collect::<rusqlite::Result<_>>()?)
-    }
-
-    fn named(&mut self, name: &str) -> Result<Vec<String>> {
-        strings(
-            self.0,
-            "SELECT path FROM project WHERE name = ?1 AND id != 0",
-            [name],
-        )
-    }
-
-    fn projects(&mut self) -> Result<Vec<String>> {
-        strings(self.0, "SELECT path FROM project WHERE id != 0", [])
-    }
-}
-
-fn record_worktrees(conn: &Connection, learned: &[(String, String)]) -> Result<()> {
+fn record_roots(conn: &Connection, learned: &BTreeMap<String, String>) -> Result<()> {
     for (path, main) in learned {
         conn.prepare_cached(
             "INSERT INTO worktree(path, main) VALUES (?1, ?2)
@@ -90,9 +74,9 @@ pub(crate) fn upsert_project(conn: &Connection, path: Option<&str>) -> Result<Pr
     let Some(path) = path.filter(|p| !p.is_empty()) else {
         return Ok(ProjectId::NONE);
     };
-    // A stored path was resolved when it was stored, and worktree projects stored
-    // before are folded by `merge_worktree_projects`, so the filesystem is only
-    // checked for new paths.
+    // A stored path was resolved when it was stored, and projects stored before are
+    // folded by `fold_projects_into_repos`, so the filesystem is only checked for
+    // new paths.
     let stored: Option<i64> = conn
         .prepare_cached("SELECT id FROM project WHERE path = ?1")?
         .query_row([path], |r| r.get(0))
@@ -100,10 +84,10 @@ pub(crate) fn upsert_project(conn: &Connection, path: Option<&str>) -> Result<Pr
     if let Some(id) = stored {
         return Ok(ProjectId(id));
     }
-    let mut resolver = worktree::Resolver::new(DbLookup(conn));
-    let main = resolver.main_checkout(path)?;
-    record_worktrees(conn, &resolver.learned)?;
-    insert_project(conn, main.as_deref().unwrap_or(path))
+    let mut resolver = repo_resolver(conn)?;
+    let root = resolver.repo_root(path);
+    record_roots(conn, &resolver.learned)?;
+    insert_project(conn, root.as_deref().unwrap_or(path))
 }
 
 fn insert_project(conn: &Connection, path: &str) -> Result<ProjectId> {
@@ -117,13 +101,13 @@ fn insert_project(conn: &Connection, path: &str) -> Result<ProjectId> {
     Ok(ProjectId(id))
 }
 
-/// Stored worktree projects to fold, found without holding the write lock.
-pub(crate) struct WorktreeMerge {
+/// Stored projects to fold into their repo's project, found without holding the write lock.
+pub(crate) struct RepoFolds {
     folds: Vec<(i64, String, String)>,
-    learned: Vec<(String, String)>,
+    learned: BTreeMap<String, String>,
 }
 
-impl WorktreeMerge {
+impl RepoFolds {
     pub(crate) fn is_empty(&self) -> bool {
         self.folds.is_empty() && self.learned.is_empty()
     }
@@ -131,30 +115,37 @@ impl WorktreeMerge {
 
 /// Resolves every stored project path. This touches the filesystem, so it runs
 /// before the write transaction.
-pub(crate) fn plan_worktree_merge(conn: &Connection) -> Result<WorktreeMerge> {
+pub(crate) fn plan_repo_folds(conn: &Connection) -> Result<RepoFolds> {
     let projects: Vec<(i64, String)> = conn
         .prepare("SELECT id, path FROM project WHERE id != 0")?
         .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
         .collect::<rusqlite::Result<_>>()?;
-    let mut resolver = worktree::Resolver::new(DbLookup(conn));
-    let mut folds = Vec::new();
+    let mut resolver = repo_resolver(conn)?;
+    let mut roots = Vec::new();
     for (id, path) in projects {
-        if let Some(main) = resolver.main_checkout(&path)? {
-            folds.push((id, path, main));
+        let root = resolver.repo_root(&path).unwrap_or_else(|| path.clone());
+        roots.push((id, path, root));
+    }
+    resolver.add_roots(roots.iter().map(|(_, _, root)| root.clone()));
+    let mut folds = Vec::new();
+    for (id, path, root) in roots {
+        let root = resolver.repo_root(&root).unwrap_or(root);
+        if root != path {
+            folds.push((id, path, root));
         }
     }
-    Ok(WorktreeMerge {
+    Ok(RepoFolds {
         folds,
         learned: resolver.learned,
     })
 }
 
-/// Folds the planned worktree projects into their main checkout's project.
+/// Folds the planned projects into their repo's project.
 /// Returns how many projects were folded.
-pub(crate) fn apply_worktree_merge(conn: &Connection, plan: &WorktreeMerge) -> Result<usize> {
-    record_worktrees(conn, &plan.learned)?;
+pub(crate) fn apply_repo_folds(conn: &Connection, plan: &RepoFolds) -> Result<usize> {
+    record_roots(conn, &plan.learned)?;
     let mut merged = 0;
-    for (from, path, main) in &plan.folds {
+    for (from, path, root) in &plan.folds {
         // Skip a project that changed since it was resolved.
         let still: Option<i64> = conn
             .prepare_cached("SELECT id FROM project WHERE id = ?1 AND path = ?2")?
@@ -164,7 +155,7 @@ pub(crate) fn apply_worktree_merge(conn: &Connection, plan: &WorktreeMerge) -> R
             continue;
         }
         let from = *from;
-        let to = insert_project(conn, main)?.0;
+        let to = insert_project(conn, root)?.0;
         if to == from {
             continue;
         }
