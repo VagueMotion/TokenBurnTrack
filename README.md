@@ -124,7 +124,8 @@ builds are in [docs/install.md](docs/install.md). Settings are in
 - **Projects by git repository.** Sessions run in a subdirectory or a worktree count toward
   the main checkout's project, also after the folder is deleted if it was seen before, is a
   Claude Code `.claude/worktrees` worktree, or git still lists it. A deleted herdr or T3
-  worktree counts toward the only repository with its name.
+  worktree counts toward the repository its path names, if exactly one known project
+  matches and it still exists.
 - **Per-call cost.** Bundled prices, an optional LiteLLM import and your own overrides,
   versioned by date so a price change does not rewrite old costs. When a harness logs
   its own cost, both values are kept.

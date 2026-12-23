@@ -43,7 +43,7 @@ fn project_name(path: &str) -> Option<String> {
         .map(str::to_owned)
 }
 
-fn repo_resolver(conn: &Connection) -> Result<worktree::Resolver> {
+fn repo_resolver(conn: &Connection, roots: Vec<String>) -> Result<worktree::Resolver> {
     let recorded: Vec<(String, String)> = conn
         .prepare_cached("SELECT path, main FROM worktree")?
         .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
@@ -54,7 +54,7 @@ fn repo_resolver(conn: &Connection) -> Result<worktree::Resolver> {
         .collect::<rusqlite::Result<_>>()?;
     Ok(worktree::Resolver::new(
         recorded,
-        projects,
+        projects.into_iter().chain(roots),
         std::env::home_dir(),
     ))
 }
@@ -84,7 +84,7 @@ pub(crate) fn upsert_project(conn: &Connection, path: Option<&str>) -> Result<Pr
     if let Some(id) = stored {
         return Ok(ProjectId(id));
     }
-    let mut resolver = repo_resolver(conn)?;
+    let mut resolver = repo_resolver(conn, Vec::new())?;
     let root = resolver.repo_root(path);
     record_roots(conn, &resolver.learned)?;
     insert_project(conn, root.as_deref().unwrap_or(path))
@@ -120,17 +120,19 @@ pub(crate) fn plan_repo_folds(conn: &Connection) -> Result<RepoFolds> {
         .prepare("SELECT id, path FROM project WHERE id != 0")?
         .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
         .collect::<rusqlite::Result<_>>()?;
-    let mut resolver = repo_resolver(conn)?;
-    let mut roots = Vec::new();
-    for (id, path) in projects {
-        let root = resolver.repo_root(&path).unwrap_or_else(|| path.clone());
-        roots.push((id, path, root));
-    }
-    resolver.add_roots(roots.iter().map(|(_, _, root)| root.clone()));
+    let roots_of = |resolver: &mut worktree::Resolver| -> Vec<String> {
+        projects
+            .iter()
+            .map(|(_, path)| resolver.repo_root(path).unwrap_or_else(|| path.clone()))
+            .collect()
+    };
+    let known = roots_of(&mut repo_resolver(conn, Vec::new())?);
+    let mut resolver = repo_resolver(conn, known)?;
+    let roots = roots_of(&mut resolver);
+    resolver.match_names(roots);
     let mut folds = Vec::new();
-    for (id, path, root) in roots {
-        let root = resolver.repo_root(&root).unwrap_or(root);
-        if root != path {
+    for (id, path) in projects {
+        if let Some(root) = resolver.repo_root(&path) {
             folds.push((id, path, root));
         }
     }

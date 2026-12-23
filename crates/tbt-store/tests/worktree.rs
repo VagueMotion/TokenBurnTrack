@@ -387,3 +387,30 @@ fn hidden_second_repo_of_the_same_name_blocks_name_matching() {
     assert_eq!(db.store.fold_projects_into_repos().unwrap(), 0);
     assert_eq!(projects(&db.raw()).len(), 3);
 }
+
+#[test]
+fn deleted_worktree_folds_into_its_own_repo_inside_another_repo() {
+    let (_tmp, root) = tempdir();
+    let ws = root.join("ws").to_str().unwrap().to_owned();
+    let nested = format!("{ws}/B");
+    let wt = format!("{ws}/wt/B-f");
+    let mut db = Db::new();
+    store(&mut db, &[&ws, &format!("{nested}/src"), &wt]);
+    make_repo(&ws);
+    make_repo(&nested);
+    list_deleted_worktree(&nested, &wt);
+    assert_eq!(db.store.fold_projects_into_repos().unwrap(), 2);
+    let events: Vec<(String, i64)> = db
+        .raw()
+        .prepare(
+            "SELECT p.path, COUNT(*) FROM usage_event e JOIN project p ON p.id = e.project_id
+             GROUP BY 1 ORDER BY 1",
+        )
+        .unwrap()
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap();
+    assert_eq!(events, [(ws, 1), (nested, 2)]);
+    assert_fold_is_idle(&mut db);
+}

@@ -47,9 +47,8 @@ impl Resolver {
         resolver
     }
 
-    pub(crate) fn add_roots(&mut self, roots: impl IntoIterator<Item = String>) {
+    pub(crate) fn match_names(&mut self, roots: impl IntoIterator<Item = String>) {
         for root in roots {
-            self.add_project(&root);
             let path = Path::new(&root);
             let real = canonical_lossy(path);
             if tool_layout(path).is_none() && tool_layout(&real).is_none() {
@@ -96,7 +95,6 @@ impl Resolver {
             .matches(typed, &real, missing)
             .into_iter()
             .filter(|m| real.starts_with(&m.root) && !self.is_home(&real, m))
-            // The first of equally deep matches wins.
             .min_by_key(|m| Reverse(m.root.components().count()));
         let found = match best {
             Some(m) => m,
@@ -147,14 +145,20 @@ impl Resolver {
             }
         }
 
-        let listed = self.listed.iter().filter(|(wt, _)| real.starts_with(wt));
+        found.extend(plain);
+        let listed = self.listed.iter().filter(|(wt, main)| {
+            real.starts_with(wt)
+                && !self.listed.iter().any(|(other_wt, other)| {
+                    other_wt == wt
+                        && canonical_lossy(Path::new(other)) != canonical_lossy(Path::new(main))
+                })
+        });
         found.extend(listed.map(|(wt, main)| Match {
             root: wt.clone(),
             target: main.into(),
             learn: true,
         }));
         found.extend([real, typed].into_iter().filter_map(claude_layout));
-        found.extend(plain);
         found
     }
 
@@ -167,6 +171,9 @@ impl Resolver {
 
     fn by_name(&self, typed: &Path, real: &Path) -> Option<Match> {
         let (root, name) = [typed, real].into_iter().find_map(tool_layout)?;
+        if root.exists() {
+            return None;
+        }
         let mut candidates = self.named.iter().filter(|(dir, spelling)| {
             dir.file_name() == Some(name.as_os_str())
                 || Path::new(spelling).file_name() == Some(name.as_os_str())
@@ -203,8 +210,13 @@ fn live_root(real: &Path, home: Option<&Path>) -> Option<Match> {
         root.to_path_buf()
     } else {
         let text = fs::read_to_string(&dotgit).ok()?;
-        let gitdir = normalize(&root.join(text.lines().next()?.strip_prefix("gitdir:")?.trim()));
+        let gitdir = Path::new(text.lines().next()?.strip_prefix("gitdir:")?.trim());
+        if gitdir.has_root() && !gitdir.is_absolute() {
+            return None;
+        }
+        let gitdir = normalize(&root.join(gitdir));
         match main_checkout(&gitdir) {
+            Some(main) if main.starts_with(root) && !gitdir.exists() => return None,
             Some(main) => main,
             None if gitdir.exists() => root.to_path_buf(),
             None => return None,
@@ -265,7 +277,7 @@ fn linked_worktrees(main: &Path) -> impl Iterator<Item = PathBuf> {
         .into_iter()
         .flatten()
         .filter_map(|entry| {
-            let admin = fs::canonicalize(entry.ok()?.path()).ok()?;
+            let admin = canonicalize(&entry.ok()?.path())?;
             let text = fs::read_to_string(admin.join("gitdir")).ok()?;
             let dotgit = normalize(&admin.join(text.trim()));
             (dotgit.file_name()? == ".git").then(|| dotgit.parent().map(canonical_lossy))?
@@ -276,10 +288,28 @@ fn as_typed<'a>(typed: &'a Path, real: &Path) -> Option<&'a Path> {
     typed.ancestors().find(|dir| canonical_lossy(dir) == real)
 }
 
+fn canonicalize(path: &Path) -> Option<PathBuf> {
+    let real = fs::canonicalize(path).ok()?;
+    if cfg!(windows)
+        && let Some(plain) = real.to_str().and_then(strip_verbatim)
+    {
+        return Some(plain.into());
+    }
+    Some(real)
+}
+
+fn strip_verbatim(path: &str) -> Option<String> {
+    let rest = path.strip_prefix(r"\\?\")?;
+    match rest.strip_prefix(r"UNC\") {
+        Some(share) => Some(format!(r"\\{share}")),
+        None => (rest.as_bytes().get(1) == Some(&b':')).then(|| rest.to_owned()),
+    }
+}
+
 /// `path` with symlinks resolved as far as it still exists.
 fn canonical_lossy(path: &Path) -> PathBuf {
     for base in path.ancestors() {
-        if let Ok(real) = fs::canonicalize(base) {
+        if let Some(real) = canonicalize(base) {
             return match path.strip_prefix(base) {
                 Ok(rest) if !rest.as_os_str().is_empty() => real.join(rest),
                 _ => real,
@@ -652,9 +682,65 @@ mod tests {
         assert_eq!(resolve(&recorded, &[], &src), Some(main));
     }
 
+    #[test]
+    fn deepest_match_wins_over_a_live_repo_around_it() {
+        let fs = Fs::new();
+        let main = fs.repo("repo");
+        let outer = fs.repo("outer");
+        let wt = fs.path("outer/wt/w1");
+        let recorded = [(wt.as_str(), main.as_str())];
+        assert_eq!(
+            resolve(&recorded, &[&outer], &format!("{wt}/src")),
+            Some(main.clone())
+        );
+        assert_eq!(resolve(&recorded, &[], &fs.path("outer/wt")), Some(outer));
+    }
+
+    #[test]
+    fn recorded_repo_wins_over_a_stale_worktree_entry() {
+        let fs = Fs::new();
+        let main = fs.repo("repo");
+        let reused = fs.worktree("repo", "wt/w1");
+        fs.remove("wt");
+        let recorded = [(reused.as_str(), reused.as_str())];
+        assert_eq!(resolve(&recorded, &[&main], &reused), None);
+        assert_eq!(resolve(&[], &[&main], &reused), Some(main));
+    }
+
+    #[test]
+    fn worktree_listed_by_two_repos_is_not_matched() {
+        let fs = Fs::new();
+        let main = fs.repo("repo");
+        let copy = fs.repo("copy");
+        let wt = fs.worktree("repo", "wt/w1");
+        fs.worktree("copy", "wt/w1");
+        fs.remove("wt");
+        assert_eq!(resolve(&[], &[&main, &main], &wt), Some(main.clone()));
+        assert_eq!(resolve(&[], &[&main, &copy], &wt), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn windows_gitdir_is_not_read_as_a_relative_path() {
+        let fs = Fs::new();
+        fs.write("wt/w1/.git", "gitdir: C:/code/App/.git/worktrees/w1\n");
+        assert_eq!(resolve(&[], &[], &fs.path("wt/w1")), None);
+    }
+
+    #[test]
+    fn verbatim_prefix_is_stripped() {
+        assert_eq!(strip_verbatim(r"\\?\C:\repo").as_deref(), Some(r"C:\repo"));
+        assert_eq!(
+            strip_verbatim(r"\\?\UNC\srv\x").as_deref(),
+            Some(r"\\srv\x")
+        );
+        assert_eq!(strip_verbatim(r"\\?\Volume{1}\x"), None);
+        assert_eq!(strip_verbatim(r"C:\repo"), None);
+    }
+
     fn by_name(roots: &[&str], path: &str) -> Option<String> {
         let mut r = resolver(&[], roots);
-        r.add_roots(roots.iter().map(|p| (*p).to_owned()));
+        r.match_names(roots.iter().map(|p| (*p).to_owned()));
         r.repo_root(path)
     }
 
@@ -667,7 +753,7 @@ mod tests {
             let src = format!("{wt}/src");
             let mut r = resolver(&[], &[&app]);
             assert_eq!(r.repo_root(&src), None);
-            r.add_roots([app.clone()]);
+            r.match_names([app.clone()]);
             assert_eq!(r.repo_root(&src), Some(app.clone()));
             assert_eq!(r.learned.get(&wt), Some(&app));
         }
@@ -675,6 +761,7 @@ mod tests {
         assert_eq!(by_name(&[&app], &other), None);
         let existing = fs.mkdir(".herdr/worktrees/App/w2");
         assert_eq!(by_name(&[&app], &existing), None);
+        assert_eq!(by_name(&[&app], &format!("{existing}/gone")), None);
     }
 
     #[test]
