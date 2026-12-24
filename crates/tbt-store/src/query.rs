@@ -124,7 +124,7 @@ pub(crate) fn cost_buckets(
             "e",
             event_where(filter, &mut p),
         ),
-        BucketSize::Hour | BucketSize::Day => (
+        BucketSize::Hour | BucketSize::Hours(_) | BucketSize::Day => (
             "h.hour",
             SUM_COLUMNS,
             "hourly_usage",
@@ -176,19 +176,19 @@ pub(crate) fn cost_buckets(
 struct BucketStarts {
     bucket: BucketSize,
     tz: Option<TimeZone>,
-    day_of: HashMap<Timestamp, Timestamp>,
+    start_of: HashMap<Timestamp, Timestamp>,
 }
 
 impl BucketStarts {
     fn new(filter: &QueryFilter) -> Result<BucketStarts> {
         let tz = match filter.bucket {
             BucketSize::Minutes(_) | BucketSize::Hour => None,
-            BucketSize::Day => Some(time_zone(&filter.time_zone)?),
+            BucketSize::Hours(_) | BucketSize::Day => Some(time_zone(&filter.time_zone)?),
         };
         Ok(BucketStarts {
             bucket: filter.bucket,
             tz,
-            day_of: HashMap::new(),
+            start_of: HashMap::new(),
         })
     }
 
@@ -203,11 +203,15 @@ impl BucketStarts {
         let Some(tz) = &self.tz else {
             return Ok(BucketStarts::floor(self.bucket, hour));
         };
-        if let Some(d) = self.day_of.get(&hour) {
+        if let Some(d) = self.start_of.get(&hour) {
             return Ok(*d);
         }
-        let d = local_day_start(tz, hour)?;
-        self.day_of.insert(hour, d);
+        let d = match self.bucket {
+            BucketSize::Hours(n) => BucketSize::local_hours_start(n, hour, tz)
+                .map_err(|e| corrupt(format!("start of {n} hours for {hour}: {e}")))?,
+            _ => local_day_start(tz, hour)?,
+        };
+        self.start_of.insert(hour, d);
         Ok(d)
     }
 }
@@ -238,7 +242,7 @@ pub(crate) fn type_cost_buckets(
              GROUP BY 1, 2, 3",
             event_where(filter, &mut p)
         ),
-        BucketSize::Hour | BucketSize::Day => format!(
+        BucketSize::Hour | BucketSize::Hours(_) | BucketSize::Day => format!(
             "SELECT h.hour, h.price_id, h.over_tier, SUM(h.input_tokens), SUM(h.output_tokens),
                     SUM(h.cache_read_tokens), SUM(h.cost_micros)
              FROM hourly_model_usage h WHERE {} AND h.price_id != 0

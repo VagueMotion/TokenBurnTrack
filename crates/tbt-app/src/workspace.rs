@@ -178,8 +178,10 @@ impl Workspace {
     fn restore_ui_state(&mut self, path: std::path::PathBuf, cx: &mut Context<Self>) {
         let state = ui_state::load(&path);
         self.metric = state.metric;
-        self.app_state
-            .update(cx, |s, cx| s.change_resolution(state.resolution, cx));
+        let long = state.long_resolution.unwrap_or(Resolution::Day);
+        self.app_state.update(cx, |s, cx| {
+            s.restore_resolutions(state.resolution, long, cx)
+        });
         self.ui_state_path = Some(path);
     }
 
@@ -192,9 +194,11 @@ impl Workspace {
         let Some(path) = self.ui_state_path.clone() else {
             return;
         };
+        let app_state = self.app_state.read(cx);
         let state = ui_state::UiState {
             metric: self.metric,
-            resolution: self.app_state.read(cx).resolution,
+            resolution: app_state.short_resolution,
+            long_resolution: Some(app_state.long_resolution),
         };
         self.ui_save = Some(cx.background_spawn(async move {
             ui_state::save(&path, &state).ok();
@@ -860,15 +864,14 @@ impl Workspace {
             .ghost()
             .dropdown_caret(true)
             .tooltip("Chart resolution");
-        if !state.uses_resolution() {
-            return button.label("1d").disabled(true).into_any_element();
-        }
-        let current = state.resolution;
+        let current = state.resolution();
+        let options = state.range.resolutions();
         let app_state = self.app_state.downgrade();
         button
             .label(current.short_label())
+            .disabled(options.len() < 2)
             .dropdown_menu(move |mut menu, _, _| {
-                for r in Resolution::ALL {
+                for &r in options {
                     let app_state = app_state.clone();
                     menu = menu.item(
                         PopupMenuItem::new(r.label())
@@ -1186,6 +1189,7 @@ mod tests {
             &ui_state::UiState {
                 metric: Metric::Tokens,
                 resolution: Resolution::Min10,
+                long_resolution: Some(Resolution::Hour12),
             },
         )
         .unwrap();
@@ -1223,19 +1227,22 @@ mod tests {
             ui_state::UiState {
                 metric: Metric::Cost,
                 resolution: Resolution::Min10,
+                long_resolution: Some(Resolution::Hour12),
             }
         );
 
-        let resolution = cx.update(|_, cx| workspace.read(cx).app_state.read(cx).resolution);
-        assert_eq!(resolution, Resolution::Min10);
+        let resolution = cx.update(|_, cx| workspace.read(cx).app_state.read(cx).resolution());
+        assert_eq!(resolution, Resolution::Hour12);
         assert!(cx.debug_bounds("resolution-menu").is_some());
         cx.update(|_, cx| {
             let app_state = workspace.read(cx).app_state.clone();
-            app_state.update(cx, |s, cx| s.change_resolution(Resolution::Min1, cx));
+            app_state.update(cx, |s, cx| s.change_resolution(Resolution::Hour3, cx));
         });
         let task = cx.update(|_, cx| workspace.update(cx, |w, _| w.ui_save.take()));
         task.unwrap().await;
-        assert_eq!(ui_state::load(&path).resolution, Resolution::Min1);
+        let saved = ui_state::load(&path);
+        assert_eq!(saved.resolution, Resolution::Min10);
+        assert_eq!(saved.long_resolution, Some(Resolution::Hour3));
 
         cx.update(|window, cx| {
             workspace.update(cx, |w, cx| {

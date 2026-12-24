@@ -13,6 +13,8 @@ pub struct UiState {
     pub metric: Metric,
     #[serde(default, deserialize_with = "lenient")]
     pub resolution: Resolution,
+    #[serde(default, deserialize_with = "lenient")]
+    pub long_resolution: Option<Resolution>,
 }
 
 fn lenient<'de, D, T>(d: D) -> Result<T, D::Error>
@@ -50,6 +52,7 @@ mod tests {
         let state = UiState {
             metric: Metric::Tokens,
             resolution: Resolution::Min15,
+            long_resolution: Some(Resolution::Hour12),
         };
         save(&path, &state).unwrap();
         assert_eq!(load(&path), state);
@@ -66,12 +69,17 @@ mod tests {
         assert_eq!(load(&path), UiState::default());
         std::fs::write(&path, "{}").unwrap();
         assert_eq!(load(&path), UiState::default());
-        std::fs::write(&path, r#"{"metric":"tokens","resolution":"2h"}"#).unwrap();
+        std::fs::write(
+            &path,
+            r#"{"metric":"tokens","resolution":"2h","long_resolution":"2h"}"#,
+        )
+        .unwrap();
         assert_eq!(
             load(&path),
             UiState {
                 metric: Metric::Tokens,
                 resolution: Resolution::Hour,
+                long_resolution: None,
             }
         );
     }

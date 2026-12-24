@@ -57,8 +57,11 @@ resolution, in `ui_state.json` next to the database.
 
 For ranges of up to two days (Today, or a custom range of one or two days), the
 resolution dropdown next to the date range in the top bar sets the width of each chart
-bar: 1, 5, 10, 15 or 30 minutes, or 1 hour (the default). Longer ranges always show one
-bar per day.
+bar: 1, 5, 10, 15 or 30 minutes, or 1 hour (the default). For longer ranges it offers 1,
+3, 6 or 12 hours, or 1 day (the default). Resolutions that would need more than 750 bars
+are left out, so 90 days starts at 3 hours. The choice is remembered separately for short
+and long ranges.
+
 The resolution only changes how stored events are grouped for display. It is separate
 from `sync_interval_minutes`, which sets how often logs are read, and it applies to all
 data already in the database.
