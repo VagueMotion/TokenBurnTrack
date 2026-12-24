@@ -5,6 +5,8 @@ use jiff::{SignedDuration, Timestamp, ToSpan};
 use tbt_core::{Hour, TimeRange};
 use tbt_store::{BucketSize, CostBucket};
 
+use crate::app_state::SHORT_RANGE_HOURS;
+
 pub fn time_zone(name: &str) -> TimeZone {
     TimeZone::get(name).unwrap_or(TimeZone::UTC)
 }
@@ -16,6 +18,7 @@ pub fn bucket_start(ts: Timestamp, bucket: BucketSize, tz: &TimeZone) -> Timesta
             Timestamp::from_second(ts.as_second().div_euclid(size) * size).unwrap_or(ts)
         }
         BucketSize::Hour => Hour::containing(ts).start(),
+        BucketSize::Hours(n) => BucketSize::local_hours_start(n, ts, tz).unwrap_or(ts),
         BucketSize::Day => ts
             .to_zoned_datetime(tz.clone())
             .start_of_day()
@@ -34,6 +37,15 @@ pub fn bucket_starts(range: TimeRange, bucket: BucketSize, tz: &TimeZone) -> Vec
                 bucket.minutes_seconds().unwrap_or(60),
             )),
             BucketSize::Hour => cur.checked_add(1.hour()),
+            BucketSize::Hours(n) => {
+                let hours = n.clamp(1, 24) as i8;
+                let local = cur.datetime();
+                local
+                    .date()
+                    .at(local.hour() / hours * hours, 0, 0, 0)
+                    .checked_add(i64::from(hours).hours())
+                    .and_then(|d| d.to_zoned_datetime(tz.clone()))
+            }
             BucketSize::Day => cur.checked_add(1.day()),
         };
         match next {
@@ -49,10 +61,34 @@ pub fn bucket_index(starts: &[Timestamp], ts: Timestamp) -> Option<usize> {
     idx.checked_sub(1)
 }
 
-pub fn bucket_label(ts: Timestamp, bucket: BucketSize, tz: &TimeZone) -> String {
+pub fn bucket_labels(
+    starts: &[Timestamp],
+    range: TimeRange,
+    bucket: BucketSize,
+    tz: &TimeZone,
+) -> Vec<String> {
+    let dated = bucket != BucketSize::Day
+        && range.duration() > SignedDuration::from_hours(SHORT_RANGE_HOURS);
+    starts
+        .iter()
+        .map(|s| {
+            if dated {
+                s.to_zoned_datetime(tz.clone())
+                    .strftime("%b %-d %H:%M")
+                    .to_string()
+            } else {
+                bucket_label(*s, bucket, tz)
+            }
+        })
+        .collect()
+}
+
+fn bucket_label(ts: Timestamp, bucket: BucketSize, tz: &TimeZone) -> String {
     let z = ts.to_zoned_datetime(tz.clone());
     match bucket {
-        BucketSize::Minutes(_) | BucketSize::Hour => z.strftime("%H:%M").to_string(),
+        BucketSize::Minutes(_) | BucketSize::Hour | BucketSize::Hours(_) => {
+            z.strftime("%H:%M").to_string()
+        }
         BucketSize::Day => z.strftime("%b %-d").to_string(),
     }
 }
@@ -60,7 +96,9 @@ pub fn bucket_label(ts: Timestamp, bucket: BucketSize, tz: &TimeZone) -> String 
 pub fn bucket_title(ts: Timestamp, bucket: BucketSize, tz: &TimeZone) -> String {
     let z = ts.to_zoned_datetime(tz.clone());
     match bucket {
-        BucketSize::Minutes(_) | BucketSize::Hour => z.strftime("%a %b %-d, %H:%M").to_string(),
+        BucketSize::Minutes(_) | BucketSize::Hour | BucketSize::Hours(_) => {
+            z.strftime("%a %b %-d, %H:%M").to_string()
+        }
         BucketSize::Day => z.strftime("%a %b %-d").to_string(),
     }
 }
@@ -161,6 +199,47 @@ mod tests {
             bucket_start(ts("2026-10-26T23:30:00Z"), BucketSize::Day, &tz),
             s[2]
         );
+    }
+
+    #[test]
+    fn multi_hour_buckets_follow_local_time_across_dst() {
+        let tz = time_zone("Europe/Berlin");
+        for (first, last) in [
+            ((2026, 3, 28), (2026, 3, 31)),
+            ((2026, 10, 24), (2026, 10, 27)),
+        ] {
+            let at = |(y, m, d)| {
+                jiff::civil::date(y, m, d)
+                    .to_zoned_datetime(tz.clone())
+                    .unwrap()
+                    .timestamp()
+            };
+            let r = TimeRange::new(at(first), at(last));
+            for n in [3_u8, 6, 12] {
+                let bucket = BucketSize::Hours(n);
+                let s = bucket_starts(r, bucket, &tz);
+                assert_eq!(s.len(), 3 * 24 / usize::from(n));
+                let mut t = r.start;
+                while t < r.end {
+                    let start = bucket_start(t, bucket, &tz);
+                    assert_eq!(start, s[bucket_index(&s, t).unwrap()], "{t} in {n}h");
+                    t += SignedDuration::from_mins(30);
+                }
+            }
+            assert_eq!(
+                bucket_labels(
+                    &bucket_starts(r, BucketSize::Hours(12), &tz),
+                    r,
+                    BucketSize::Hours(12),
+                    &tz
+                )[1],
+                format!("{} 12:00", first_label(first))
+            );
+        }
+    }
+
+    fn first_label((_, m, d): (i16, i8, i8)) -> String {
+        format!("{} {d}", if m == 3 { "Mar" } else { "Oct" })
     }
 
     #[test]

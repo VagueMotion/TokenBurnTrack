@@ -176,6 +176,33 @@ fn hour_buckets_by_project_and_model() {
 }
 
 #[test]
+fn twelve_hour_buckets_follow_the_time_zone() {
+    let s = seed();
+    let mut f = two_days();
+    f.bucket = BucketSize::Hours(12);
+    let b = s.db.store.cost_buckets(&f, BucketGroup::Harness).unwrap();
+    let got: Vec<_> = b
+        .iter()
+        .map(|b| (b.start, b.key.as_str(), b.cost.0))
+        .collect();
+    assert_eq!(
+        got,
+        [
+            (ts("2026-01-01T11:00:00Z"), "claude_code", 100),
+            (ts("2026-01-01T23:00:00Z"), "claude_code", 200),
+            (ts("2026-01-01T23:00:00Z"), "codex", 0),
+        ]
+    );
+    let sum = |f: &QueryFilter| -> i64 {
+        let b = s.db.store.type_cost_buckets(f).unwrap();
+        b.iter()
+            .map(|b| b.input.0 + b.output.0 + b.cache_write.0 + b.cache_read.0)
+            .sum()
+    };
+    assert_eq!(sum(&f), sum(&two_days()));
+}
+
+#[test]
 fn minute_buckets_come_from_events() {
     let mut db = Db::new();
     let price_id = db

@@ -1,5 +1,6 @@
 use std::path::{Path, PathBuf};
 
+use jiff::tz::TimeZone;
 use rusqlite::TransactionBehavior;
 use serde::{Deserialize, Serialize};
 use tbt_core::{
@@ -422,6 +423,7 @@ impl QueryFilter {
 pub enum BucketSize {
     Minutes(u8),
     Hour,
+    Hours(u8),
     Day,
 }
 
@@ -429,8 +431,19 @@ impl BucketSize {
     pub fn minutes_seconds(self) -> Option<i64> {
         match self {
             BucketSize::Minutes(n) => Some(i64::from(n.max(1)) * 60),
-            BucketSize::Hour | BucketSize::Day => None,
+            BucketSize::Hour | BucketSize::Hours(_) | BucketSize::Day => None,
         }
+    }
+
+    pub fn local_hours_start(
+        hours: u8,
+        ts: Timestamp,
+        tz: &TimeZone,
+    ) -> std::result::Result<Timestamp, jiff::Error> {
+        let local = ts.to_zoned_datetime(tz.clone()).datetime();
+        let hours = hours.clamp(1, 24) as i8;
+        let start = local.date().at(local.hour() / hours * hours, 0, 0, 0);
+        Ok(start.to_zoned_datetime(tz.clone())?.timestamp())
     }
 }
 
