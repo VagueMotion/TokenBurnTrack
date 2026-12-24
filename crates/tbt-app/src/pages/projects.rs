@@ -1,15 +1,17 @@
 use std::cmp::Ordering;
 use std::collections::HashSet;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, Context, Entity, IntoElement, ParentElement, Render, Styled, Subscription, Task,
-    Window, div, prelude::*, px,
+    AnyElement, App, ClipboardItem, Context, Entity, IntoElement, ParentElement, Render, Styled,
+    Subscription, Task, Window, div, prelude::*, px,
 };
-use gpui_component::{ActiveTheme, StyledExt, h_flex, v_flex};
-use jiff::Timestamp;
+use gpui_component::tooltip::Tooltip;
+use gpui_component::{ActiveTheme, Icon, IconName, StyledExt, h_flex, v_flex};
 use jiff::tz::TimeZone;
-use tbt_core::{Micros, ProjectId};
+use jiff::{SignedDuration, Timestamp};
+use tbt_core::{Micros, ProjectId, TimeRange, sandbox};
 use tbt_store::{BranchStats, ProjectStats, QueryFilter, TokenSums};
 
 use super::{Loadable, spawn_load};
@@ -210,8 +212,59 @@ pub fn totals(projects: &[ProjectStats]) -> ProjectTotals {
     )
 }
 
+fn repos_hidden<'a>(
+    projects: impl IntoIterator<Item = &'a Path>,
+    homes: &[PathBuf],
+    exists: impl Fn(&Path) -> bool,
+) -> bool {
+    let in_hidden_home_folder = |path: &Path| {
+        homes.iter().any(|home| {
+            path.strip_prefix(home)
+                .ok()
+                .and_then(|rest| rest.components().next())
+                .is_some_and(|first| first.as_os_str().to_string_lossy().starts_with('.'))
+        })
+    };
+    let mut missing = false;
+    for path in projects {
+        if in_hidden_home_folder(path) {
+            continue;
+        }
+        if exists(&path.join(".git")) {
+            return false;
+        }
+        missing |= !exists(path);
+    }
+    missing
+}
+
+fn repo_access_command(
+    data: &dyn DataSource,
+    filter: &QueryFilter,
+) -> anyhow::Result<Option<String>> {
+    if sandbox::has_host_access() {
+        return Ok(None);
+    }
+    let all_time = TimeRange::new(
+        Timestamp::UNIX_EPOCH,
+        data::now() + SignedDuration::from_hours(24),
+    );
+    let projects = data.project_stats(&QueryFilter::new(all_time, filter.bucket))?;
+    let home = std::env::home_dir();
+    let canonical_home = home.as_deref().and_then(|h| h.canonicalize().ok());
+    let homes: Vec<PathBuf> = home.into_iter().chain(canonical_home).collect();
+    let paths = projects
+        .iter()
+        .filter_map(|p| p.path.as_deref())
+        .map(Path::new);
+    Ok(repos_hidden(paths, &homes, Path::exists)
+        .then(sandbox::host_override_command)
+        .flatten())
+}
+
 pub struct ProjectsData {
     pub projects: Vec<ProjectStats>,
+    pub repo_access_command: Option<String>,
     pub tz: TimeZone,
     pub no_data: bool,
 }
@@ -222,6 +275,7 @@ impl ProjectsData {
         let no_data = projects.is_empty() && !data.has_data()?;
         Ok(ProjectsData {
             projects,
+            repo_access_command: repo_access_command(data, filter)?,
             tz: time_zone(&filter.time_zone),
             no_data,
         })
@@ -362,6 +416,63 @@ impl ProjectsPage {
                     fmt(top.rest_cost, top.rest_tokens)
                 )))
             })
+            .into_any_element()
+    }
+
+    fn render_repo_access(&self, command: &str, cx: &Context<Self>) -> AnyElement {
+        let t = cx.theme();
+        let (fg, muted, border) = (t.foreground, t.muted_foreground, t.border);
+        let to_copy = command.to_owned();
+        ui::card("Projects are not grouped by git repository", cx)
+            .child(ui::muted_text(
+                "The Flatpak cannot see your repositories, so worktrees and subfolders are \
+                 listed separately. To group them, run:",
+                cx,
+            ))
+            .child(
+                h_flex()
+                    .gap_2()
+                    .items_center()
+                    .p_2()
+                    .rounded_md()
+                    .border_1()
+                    .border_color(border)
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_xs()
+                            .font_family("monospace")
+                            .text_color(fg)
+                            .child(command.to_owned()),
+                    )
+                    .child(
+                        div()
+                            .id("repo-access-copy")
+                            .tooltip(|window, cx| {
+                                Tooltip::new("Click to copy the command").build(window, cx)
+                            })
+                            .cursor_pointer()
+                            .px_1()
+                            .rounded(px(4.))
+                            .text_color(muted)
+                            .hover(|s| s.text_color(fg))
+                            .on_click(move |_: &gpui::ClickEvent, _: &mut Window, cx: &mut App| {
+                                cx.write_to_clipboard(ClipboardItem::new_string(to_copy.clone()));
+                            })
+                            .child(Icon::new(IconName::Copy).size_3p5()),
+                    ),
+            )
+            .child(ui::muted_text(
+                "This gives the app read access to all your files. To allow less, replace \
+                 \"host\" with a folder that contains both your repositories and their worktrees.",
+                cx,
+            ))
+            .child(ui::muted_text(
+                "Then restart the app or, if \"Collect while closed\" is on, log out and back \
+                 in. Projects are regrouped on the next sync.",
+                cx,
+            ))
             .into_any_element()
     }
 
@@ -559,6 +670,11 @@ impl ProjectsPage {
                 fmt_tokens(sum.tokens.total()),
                 fmt_micros(sum.cost),
             )))
+            .children(
+                d.repo_access_command
+                    .as_deref()
+                    .map(|command| self.render_repo_access(command, cx)),
+            )
             .child(
                 v_flex()
                     .rounded_lg()
@@ -739,6 +855,35 @@ mod tests {
         assert_eq!(share(Micros(1), Micros(4)), 0.25);
         assert_eq!(share(Micros(1), Micros::ZERO), 0.0);
         assert_eq!(share(Micros(5), Micros(4)), 1.0);
+    }
+
+    fn hidden(projects: &[&str], visible: &[&str]) -> bool {
+        let homes = [PathBuf::from("/home/u"), PathBuf::from("/var/home/u")];
+        repos_hidden(projects.iter().map(Path::new), &homes, |p| {
+            visible.iter().any(|v| Path::new(v) == p)
+        })
+    }
+
+    #[test]
+    fn repos_are_hidden_only_when_a_project_is_missing_and_no_git_is_visible() {
+        assert!(!hidden(&[], &[]));
+        assert!(hidden(&["/home/u/app"], &[]));
+        assert!(hidden(&["/tmp", "/home/u/app"], &["/tmp"]));
+        assert!(!hidden(&["/tmp"], &["/tmp"]));
+        assert!(!hidden(
+            &["/home/u/gone", "/src/app"],
+            &["/src/app", "/src/app/.git"]
+        ));
+    }
+
+    #[test]
+    fn projects_in_hidden_home_folders_do_not_decide_whether_repos_are_hidden() {
+        assert!(!hidden(&["/home/u/.herdr/worktrees/app/x"], &[]));
+        for claude in ["/home/u/.claude", "/var/home/u/.claude"] {
+            let git = format!("{claude}/.git");
+            assert!(hidden(&[claude, "/home/u/app"], &[claude, &git]));
+        }
+        assert!(hidden(&["/srv/.cache/app"], &[]));
     }
 
     #[test]
