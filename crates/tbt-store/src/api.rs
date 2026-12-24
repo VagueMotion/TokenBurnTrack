@@ -1,5 +1,6 @@
 use std::path::{Path, PathBuf};
 
+use jiff::tz::TimeZone;
 use rusqlite::TransactionBehavior;
 use serde::{Deserialize, Serialize};
 use tbt_core::{
@@ -174,19 +175,19 @@ impl Store {
         recompute::drop_raw_json_older_than(&self.conn, days, now)
     }
 
-    /// Folds projects stored under a git worktree path into the project of the
-    /// main checkout. Returns how many projects were folded.
-    pub fn merge_worktree_projects(&mut self) -> Result<usize> {
+    /// Folds projects stored under a subdirectory or worktree of a git repository
+    /// into the project of the main checkout. Returns how many projects were folded.
+    pub fn fold_projects_into_repos(&mut self) -> Result<usize> {
         self.writable()?;
         // Paths are resolved on the filesystem before the write lock is taken.
-        let plan = ingest::plan_worktree_merge(&self.conn)?;
+        let plan = ingest::plan_repo_folds(&self.conn)?;
         if plan.is_empty() {
             return Ok(0);
         }
         let tx = self
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let merged = ingest::apply_worktree_merge(&tx, &plan)?;
+        let merged = ingest::apply_repo_folds(&tx, &plan)?;
         tx.commit()?;
         Ok(merged)
     }
@@ -420,8 +421,30 @@ impl QueryFilter {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum BucketSize {
+    Minutes(u8),
     Hour,
+    Hours(u8),
     Day,
+}
+
+impl BucketSize {
+    pub fn minutes_seconds(self) -> Option<i64> {
+        match self {
+            BucketSize::Minutes(n) => Some(i64::from(n.max(1)) * 60),
+            BucketSize::Hour | BucketSize::Hours(_) | BucketSize::Day => None,
+        }
+    }
+
+    pub fn local_hours_start(
+        hours: u8,
+        ts: Timestamp,
+        tz: &TimeZone,
+    ) -> std::result::Result<Timestamp, jiff::Error> {
+        let local = ts.to_zoned_datetime(tz.clone()).datetime();
+        let hours = hours.clamp(1, 24) as i8;
+        let start = local.date().at(local.hour() / hours * hours, 0, 0, 0);
+        Ok(start.to_zoned_datetime(tz.clone())?.timestamp())
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -652,5 +675,11 @@ mod tests {
         assert!(json.contains("\"bucket\":\"day\""));
         let back: QueryFilter = serde_json::from_str(&json).unwrap();
         assert_eq!(back, f);
+        let json = serde_json::to_string(&BucketSize::Minutes(5)).unwrap();
+        assert_eq!(json, "{\"minutes\":5}");
+        assert_eq!(
+            serde_json::from_str::<BucketSize>(&json).unwrap(),
+            BucketSize::Minutes(5)
+        );
     }
 }

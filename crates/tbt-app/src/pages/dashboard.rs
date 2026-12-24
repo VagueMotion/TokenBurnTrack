@@ -17,7 +17,7 @@ use super::{Loadable, spawn_load};
 use crate::app_state::{AppState, AppStateEvent};
 use crate::charts::format::{fmt_count, fmt_micros, fmt_pct, fmt_tokens, fmt_usd, micros_to_usd};
 use crate::charts::time::{
-    bucket_index, bucket_label, bucket_starts, bucket_title, pivot, time_zone,
+    bucket_index, bucket_labels, bucket_starts, bucket_title, pivot, time_zone,
 };
 use crate::charts::{
     BarChart, ChartTheme, HeatMetric, HeatmapChart, Hover, LineChart, LineMode, Series, ValueKind,
@@ -113,9 +113,9 @@ impl DashboardData {
         let no_data = kpi.events == 0 && !data.has_data()?;
         let tz = time_zone(&filter.time_zone);
         let starts = bucket_starts(filter.range, filter.bucket, &tz);
-        let labels: Vec<SharedString> = starts
-            .iter()
-            .map(|s| bucket_label(*s, filter.bucket, &tz).into())
+        let labels: Vec<SharedString> = bucket_labels(&starts, filter.range, filter.bucket, &tz)
+            .into_iter()
+            .map(Into::into)
             .collect();
         let titles: Vec<SharedString> = starts
             .iter()

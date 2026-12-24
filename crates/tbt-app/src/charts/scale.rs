@@ -98,6 +98,9 @@ impl LinearScale {
     }
 }
 
+const MIN_PADDED_STEP: f32 = 3.0;
+const MIN_BAND_WIDTH: f32 = 1.0;
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct BandScale {
     pub count: usize,
@@ -126,8 +129,15 @@ impl BandScale {
 
     pub fn band(&self, i: usize) -> (f32, f32) {
         let step = self.step();
-        let gap = step * self.padding;
-        (self.start + step * i as f32 + gap / 2.0, step - gap)
+        let gap = if step < MIN_PADDED_STEP {
+            0.0
+        } else {
+            step * self.padding
+        };
+        (
+            self.start + step * i as f32 + gap / 2.0,
+            (step - gap).max(MIN_BAND_WIDTH),
+        )
     }
 
     pub fn center(&self, i: usize) -> f32 {
@@ -313,6 +323,10 @@ mod tests {
         assert_eq!(b.step(), 25.0);
         assert_eq!(b.band(0), (2.5, 20.0));
         assert_eq!(b.band(3), (77.5, 20.0));
+        let dense = BandScale::new(1000, 0.0, 500.0, 0.3);
+        assert_eq!(dense.band(10), (5.0, 1.0));
+        let packed = BandScale::new(100, 0.0, 200.0, 0.3);
+        assert_eq!(packed.band(1), (2.0, 2.0));
         assert_eq!(b.center(1), 37.5);
     }
 

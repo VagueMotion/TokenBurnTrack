@@ -4,6 +4,7 @@ use gpui::{Context, EventEmitter};
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp, ToSpan};
+use serde::{Deserialize, Serialize};
 use tbt_core::{HarnessId, SessionId, TimeRange};
 use tbt_store::{BucketSize, IngestRunSummary, QueryFilter};
 
@@ -11,6 +12,9 @@ use crate::charts::time::time_zone;
 use crate::collector_bridge::SyncResult;
 
 const STATUS_ERROR_CHARS: usize = 60;
+
+pub const SHORT_RANGE_HOURS: i64 = 49;
+const MAX_LONG_RANGE_BARS: i64 = 750;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DateRange {
@@ -116,14 +120,118 @@ impl DateRange {
         )
     }
 
-    pub fn bucket(&self) -> BucketSize {
+    fn hours(&self) -> i64 {
         match self {
-            DateRange::Today => BucketSize::Hour,
-            DateRange::Last7Days | DateRange::Last30Days | DateRange::Last90Days => BucketSize::Day,
-            DateRange::Custom(r) if r.duration() <= SignedDuration::from_hours(48) => {
-                BucketSize::Hour
-            }
-            DateRange::Custom(_) => BucketSize::Day,
+            DateRange::Today => 24,
+            DateRange::Last7Days => 7 * 24,
+            DateRange::Last30Days => 30 * 24,
+            DateRange::Last90Days => 90 * 24,
+            DateRange::Custom(r) => (r.duration().as_secs() + 3599) / 3600,
+        }
+    }
+
+    pub fn is_short(&self) -> bool {
+        self.hours() <= SHORT_RANGE_HOURS
+    }
+
+    pub fn resolutions(&self) -> &'static [Resolution] {
+        if self.is_short() {
+            return &Resolution::SHORT;
+        }
+        let hours = self.hours();
+        let first = [1, 3, 6, 12]
+            .iter()
+            .position(|h| hours <= h * MAX_LONG_RANGE_BARS)
+            .unwrap_or(Resolution::LONG.len() - 1);
+        &Resolution::LONG[first..]
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum Resolution {
+    #[serde(rename = "1m")]
+    Min1,
+    #[serde(rename = "5m")]
+    Min5,
+    #[serde(rename = "10m")]
+    Min10,
+    #[serde(rename = "15m")]
+    Min15,
+    #[serde(rename = "30m")]
+    Min30,
+    #[default]
+    #[serde(rename = "1h")]
+    Hour,
+    #[serde(rename = "3h")]
+    Hour3,
+    #[serde(rename = "6h")]
+    Hour6,
+    #[serde(rename = "12h")]
+    Hour12,
+    #[serde(rename = "1d")]
+    Day,
+}
+
+impl Resolution {
+    pub const SHORT: [Resolution; 6] = [
+        Resolution::Min1,
+        Resolution::Min5,
+        Resolution::Min10,
+        Resolution::Min15,
+        Resolution::Min30,
+        Resolution::Hour,
+    ];
+
+    pub const LONG: [Resolution; 5] = [
+        Resolution::Hour,
+        Resolution::Hour3,
+        Resolution::Hour6,
+        Resolution::Hour12,
+        Resolution::Day,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Resolution::Min1 => "1 min",
+            Resolution::Min5 => "5 min",
+            Resolution::Min10 => "10 min",
+            Resolution::Min15 => "15 min",
+            Resolution::Min30 => "30 min",
+            Resolution::Hour => "1 hour",
+            Resolution::Hour3 => "3 hours",
+            Resolution::Hour6 => "6 hours",
+            Resolution::Hour12 => "12 hours",
+            Resolution::Day => "1 day",
+        }
+    }
+
+    pub fn short_label(self) -> &'static str {
+        match self {
+            Resolution::Min1 => "1m",
+            Resolution::Min5 => "5m",
+            Resolution::Min10 => "10m",
+            Resolution::Min15 => "15m",
+            Resolution::Min30 => "30m",
+            Resolution::Hour => "1h",
+            Resolution::Hour3 => "3h",
+            Resolution::Hour6 => "6h",
+            Resolution::Hour12 => "12h",
+            Resolution::Day => "1d",
+        }
+    }
+
+    pub fn bucket(self) -> BucketSize {
+        match self {
+            Resolution::Min1 => BucketSize::Minutes(1),
+            Resolution::Min5 => BucketSize::Minutes(5),
+            Resolution::Min10 => BucketSize::Minutes(10),
+            Resolution::Min15 => BucketSize::Minutes(15),
+            Resolution::Min30 => BucketSize::Minutes(30),
+            Resolution::Hour => BucketSize::Hour,
+            Resolution::Hour3 => BucketSize::Hours(3),
+            Resolution::Hour6 => BucketSize::Hours(6),
+            Resolution::Hour12 => BucketSize::Hours(12),
+            Resolution::Day => BucketSize::Day,
         }
     }
 }
@@ -155,6 +263,7 @@ impl LastSync {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AppStateEvent {
     FiltersChanged,
+    ResolutionChanged,
     DataChanged,
     OpenSession(SessionId),
     CloseSession,
@@ -163,6 +272,8 @@ pub enum AppStateEvent {
 #[derive(Debug, Clone)]
 pub struct AppState {
     pub range: DateRange,
+    pub short_resolution: Resolution,
+    pub long_resolution: Resolution,
     pub selected: BTreeSet<HarnessId>,
     pub harnesses: Vec<HarnessOption>,
     pub time_zone: String,
@@ -186,6 +297,8 @@ impl AppState {
     pub fn new(time_zone: String) -> Self {
         AppState {
             range: DateRange::Last7Days,
+            short_resolution: Resolution::Hour,
+            long_resolution: Resolution::Day,
             selected: BTreeSet::new(),
             harnesses: Vec::new(),
             time_zone,
@@ -203,7 +316,8 @@ impl AppState {
     }
 
     pub fn query_filter(&self, now: Timestamp) -> QueryFilter {
-        let mut f = QueryFilter::new(self.range.time_range(now, &self.tz()), self.range.bucket());
+        let bucket = self.resolution().bucket();
+        let mut f = QueryFilter::new(self.range.time_range(now, &self.tz()), bucket);
         f.harnesses = self.selected.iter().cloned().collect();
         f.time_zone = self.time_zone.clone();
         f
@@ -220,6 +334,27 @@ impl AppState {
     pub fn set_range(&mut self, range: DateRange) -> bool {
         let changed = self.range != range;
         self.range = range;
+        changed
+    }
+
+    pub fn resolution(&self) -> Resolution {
+        let picked = if self.range.is_short() {
+            self.short_resolution
+        } else {
+            self.long_resolution
+        };
+        let options = self.range.resolutions();
+        picked.clamp(options[0], options[options.len() - 1])
+    }
+
+    pub fn set_resolution(&mut self, resolution: Resolution) -> bool {
+        let picked = if self.range.is_short() {
+            &mut self.short_resolution
+        } else {
+            &mut self.long_resolution
+        };
+        let changed = *picked != resolution;
+        *picked = resolution;
         changed
     }
 
@@ -280,6 +415,10 @@ impl AppState {
         !self.syncing && !self.daemon_busy && self.current_error().is_some()
     }
 
+    pub fn failed_sync_error(&self) -> Option<&str> {
+        self.current_error().filter(|_| self.sync_failed())
+    }
+
     pub fn sync_status(&self, now: Timestamp) -> String {
         if self.syncing {
             return "Syncing…".to_owned();
@@ -322,6 +461,27 @@ impl AppState {
     pub fn change_range(&mut self, range: DateRange, cx: &mut Context<Self>) {
         if self.set_range(range) {
             cx.emit(AppStateEvent::FiltersChanged);
+            cx.notify();
+        }
+    }
+
+    pub fn change_resolution(&mut self, resolution: Resolution, cx: &mut Context<Self>) {
+        if self.set_resolution(resolution) {
+            cx.emit(AppStateEvent::ResolutionChanged);
+            cx.notify();
+        }
+    }
+
+    pub fn restore_resolutions(
+        &mut self,
+        short: Resolution,
+        long: Resolution,
+        cx: &mut Context<Self>,
+    ) {
+        if (self.short_resolution, self.long_resolution) != (short, long) {
+            self.short_resolution = short;
+            self.long_resolution = long;
+            cx.emit(AppStateEvent::ResolutionChanged);
             cx.notify();
         }
     }
@@ -454,10 +614,10 @@ mod tests {
             ))
         );
         assert_eq!(r.custom_days(&tz), Some((b, a)));
-        assert_eq!(r.bucket(), BucketSize::Day);
+        assert!(!r.is_short());
         let one = DateRange::from_days(a, a, &tz).unwrap();
         assert_eq!(one.custom_days(&tz), Some((a, a)));
-        assert_eq!(one.bucket(), BucketSize::Hour);
+        assert!(one.is_short());
     }
 
     #[test]
@@ -470,7 +630,7 @@ mod tests {
         assert_eq!(f.range, r);
         assert_eq!(f.bucket, BucketSize::Hour);
         let long = TimeRange::new(r.start, ts("2026-11-20T00:00:00Z"));
-        assert_eq!(DateRange::Custom(long).bucket(), BucketSize::Day);
+        assert!(!DateRange::Custom(long).is_short());
     }
 
     #[test]
@@ -499,13 +659,78 @@ mod tests {
             yesterday.custom_days(&tz),
             Some((d(2026, 11, 22), d(2026, 11, 22)))
         );
-        assert_eq!(yesterday.bucket(), BucketSize::Hour);
+        assert!(yesterday.is_short());
 
         let custom = DateRange::from_days(d(2026, 3, 1), d(2026, 3, 3), &tz).unwrap();
         assert_eq!(
             custom.shift(1, now, &tz).unwrap().custom_days(&tz),
             Some((d(2026, 3, 4), d(2026, 3, 6)))
         );
+    }
+
+    #[test]
+    fn short_and_long_ranges_keep_their_own_resolution() {
+        let now = ts("2026-11-23T15:20:00Z");
+        let mut s = state();
+        s.set_range(DateRange::Today);
+        assert_eq!(s.resolution(), Resolution::Hour);
+        assert!(s.set_resolution(Resolution::Min5));
+        assert!(!s.set_resolution(Resolution::Min5));
+        assert_eq!(s.query_filter(now).bucket, BucketSize::Minutes(5));
+        s.set_range(DateRange::Last7Days);
+        assert_eq!(s.query_filter(now).bucket, BucketSize::Day);
+        assert!(s.set_resolution(Resolution::Hour12));
+        assert_eq!(s.query_filter(now).bucket, BucketSize::Hours(12));
+        let r = TimeRange::new(ts("2026-11-01T00:00:00Z"), ts("2026-11-02T12:00:00Z"));
+        s.set_range(DateRange::Custom(r));
+        assert_eq!(s.query_filter(now).bucket, BucketSize::Minutes(5));
+        s.set_resolution(Resolution::Hour);
+        assert_eq!(s.query_filter(now).bucket, BucketSize::Hour);
+        s.set_range(DateRange::Last30Days);
+        assert_eq!(s.query_filter(now).bucket, BucketSize::Hours(12));
+    }
+
+    #[test]
+    fn long_ranges_drop_resolutions_that_need_too_many_bars() {
+        let days = |n: i64| {
+            let start = ts("2020-01-01T00:00:00Z");
+            DateRange::Custom(TimeRange::new(
+                start,
+                start + SignedDuration::from_hours(n * 24),
+            ))
+        };
+        let finest = |r: DateRange| r.resolutions()[0];
+        assert_eq!(DateRange::Last7Days.resolutions(), Resolution::LONG);
+        assert_eq!(finest(DateRange::Last30Days), Resolution::Hour);
+        assert_eq!(finest(DateRange::Last90Days), Resolution::Hour3);
+        assert_eq!(finest(days(180)), Resolution::Hour6);
+        assert_eq!(finest(days(365)), Resolution::Hour12);
+        assert_eq!(days(800).resolutions(), [Resolution::Day]);
+
+        let mut s = state();
+        s.set_range(DateRange::Last7Days);
+        s.set_resolution(Resolution::Hour);
+        s.set_range(DateRange::Last90Days);
+        assert_eq!(s.resolution(), Resolution::Hour3);
+        s.set_range(DateRange::Last7Days);
+        assert_eq!(s.resolution(), Resolution::Hour);
+    }
+
+    #[test]
+    fn resolutions_serialize_as_short_names() {
+        let names: Vec<String> = Resolution::SHORT
+            .iter()
+            .chain(&Resolution::LONG[1..])
+            .map(|r| serde_json::to_string(r).unwrap())
+            .collect();
+        assert_eq!(
+            names,
+            [
+                "\"1m\"", "\"5m\"", "\"10m\"", "\"15m\"", "\"30m\"", "\"1h\"", "\"3h\"", "\"6h\"",
+                "\"12h\"", "\"1d\""
+            ]
+        );
+        assert_eq!(Resolution::default(), Resolution::Hour);
     }
 
     #[test]
@@ -614,12 +839,20 @@ mod tests {
         )));
         assert_eq!(s.sync_status(now), "Sync failed: cannot open database");
         assert!(s.sync_failed());
+        assert_eq!(
+            s.failed_sync_error(),
+            Some("cannot open database\ncaused by: disk full")
+        );
         let tip = s.sync_tooltip(now).unwrap();
         assert!(tip.starts_with("cannot open database\ncaused by: disk full"));
         assert!(tip.ends_with("Last sync 3 min ago · +42 events"));
 
         assert!(s.apply_sync_result(&finished(0, Some("[codex] a.jsonl: permission denied"))));
         assert_eq!(s.sync_error, None);
+        assert_eq!(
+            s.failed_sync_error(),
+            Some("[codex] a.jsonl: permission denied")
+        );
         assert_eq!(
             s.sync_status(now),
             "Sync failed: [codex] a.jsonl: permission denied"
@@ -630,6 +863,7 @@ mod tests {
         );
 
         s.syncing = true;
+        assert_eq!(s.failed_sync_error(), None);
         assert!(!s.apply_sync_result(&SyncResult::Skipped));
         assert!(!s.syncing);
     }

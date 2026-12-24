@@ -43,26 +43,47 @@ pub fn in_flatpak() -> bool {
 }
 
 pub fn override_command(path: &Path) -> Option<String> {
-    let id = flatpak_id().filter(|id| !id.is_empty())?;
+    override_command_for(flatpak_id(), &path.display().to_string())
+}
+
+pub fn host_override_command() -> Option<String> {
+    override_command_for(flatpak_id(), "host")
+}
+
+pub fn has_host_access() -> bool {
+    !in_flatpak()
+        || std::fs::read_to_string("/.flatpak-info").is_ok_and(|info| grants_host_access(&info))
+}
+
+fn override_command_for(id: Option<&str>, filesystem: &str) -> Option<String> {
+    let id = id.filter(|id| !id.is_empty())?;
     Some(format!(
-        "flatpak override --user --filesystem={}:ro {id}",
-        path.display()
+        "flatpak override --user --filesystem={filesystem}:ro {id}"
     ))
+}
+
+fn grants_host_access(info: &str) -> bool {
+    info_value(info, "[Context]", "filesystems=").is_some_and(|value| {
+        value
+            .split(';')
+            .any(|fs| matches!(fs.trim(), "host" | "host:ro" | "host:rw" | "host:create"))
+    })
+}
+
+fn info_value<'a>(info: &'a str, section: &str, key: &str) -> Option<&'a str> {
+    info.lines()
+        .skip_while(|l| l.trim() != section)
+        .skip(1)
+        .take_while(|l| !l.trim_start().starts_with('['))
+        .find_map(|l| l.trim().strip_prefix(key))
+        .map(str::trim)
 }
 
 fn flatpak_id_from(env: Option<String>, info: Option<&str>) -> Option<String> {
     if let Some(id) = env.filter(|v| !v.is_empty()) {
         return Some(id);
     }
-    let info = info?;
-    let name = info
-        .lines()
-        .skip_while(|l| l.trim() != "[Application]")
-        .skip(1)
-        .take_while(|l| !l.trim_start().starts_with('['))
-        .find_map(|l| l.trim().strip_prefix("name="))
-        .map(str::trim)
-        .unwrap_or_default();
+    let name = info_value(info?, "[Application]", "name=").unwrap_or_default();
     Some(name.to_owned())
 }
 
@@ -117,6 +138,37 @@ mod tests {
         let info = "[Runtime]\nname=org.freedesktop.Platform\n\n[Application]\nruntime=r\nname=io.ex.App\n\n[Instance]\nname=no\n";
         assert_eq!(flatpak_id_from(None, Some(info)), Some("io.ex.App".into()));
         assert_eq!(flatpak_id_from(None, Some("")), Some(String::new()));
+    }
+
+    #[test]
+    fn host_access_is_read_from_the_context_section() {
+        let info = |fs: &str| {
+            format!("[Application]\nname=io.ex.App\n\n[Context]\nshared=ipc;\nfilesystems={fs}\n")
+        };
+        for fs in ["host", "host:ro", "~/.claude:ro;host:rw;", "host:create;"] {
+            assert!(grants_host_access(&info(fs)), "{fs}");
+        }
+        for fs in ["", "~/.claude:ro;home;", "host-etc;host-os:ro;", "!host;"] {
+            assert!(!grants_host_access(&info(fs)), "{fs}");
+        }
+        assert!(!grants_host_access(""));
+        assert!(!grants_host_access(
+            "[Context]\nshared=ipc;\n\n[Other]\nfilesystems=host;\n"
+        ));
+    }
+
+    #[test]
+    fn override_command_needs_an_app_id() {
+        assert_eq!(
+            override_command_for(Some("io.ex.App"), "host").as_deref(),
+            Some("flatpak override --user --filesystem=host:ro io.ex.App")
+        );
+        assert_eq!(
+            override_command_for(Some("io.ex.App"), "/srv/logs").as_deref(),
+            Some("flatpak override --user --filesystem=/srv/logs:ro io.ex.App")
+        );
+        assert_eq!(override_command_for(Some(""), "host"), None);
+        assert_eq!(override_command_for(None, "host"), None);
     }
 
     #[test]

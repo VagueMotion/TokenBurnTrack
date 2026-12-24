@@ -176,6 +176,109 @@ fn hour_buckets_by_project_and_model() {
 }
 
 #[test]
+fn twelve_hour_buckets_follow_the_time_zone() {
+    let s = seed();
+    let mut f = two_days();
+    f.bucket = BucketSize::Hours(12);
+    let b = s.db.store.cost_buckets(&f, BucketGroup::Harness).unwrap();
+    let got: Vec<_> = b
+        .iter()
+        .map(|b| (b.start, b.key.as_str(), b.cost.0))
+        .collect();
+    assert_eq!(
+        got,
+        [
+            (ts("2026-01-01T11:00:00Z"), "claude_code", 100),
+            (ts("2026-01-01T23:00:00Z"), "claude_code", 200),
+            (ts("2026-01-01T23:00:00Z"), "codex", 0),
+        ]
+    );
+    let sum = |f: &QueryFilter| -> i64 {
+        let b = s.db.store.type_cost_buckets(f).unwrap();
+        b.iter()
+            .map(|b| b.input.0 + b.output.0 + b.cache_write.0 + b.cache_read.0)
+            .sum()
+    };
+    assert_eq!(sum(&f), sum(&two_days()));
+}
+
+#[test]
+fn minute_buckets_come_from_events() {
+    let mut db = Db::new();
+    let price_id = db
+        .store
+        .insert_price(&price("claude-sonnet-4-5", "3", Some("0.30")))
+        .unwrap();
+    let events = [
+        ("k1", "2026-01-01T23:01:30Z", 100),
+        ("k2", "2026-01-01T23:04:59Z", 200),
+        ("k3", "2026-01-01T23:05:00Z", 300),
+        ("k4", "2026-01-01T23:47:00Z", 400),
+    ]
+    .map(|(k, t, cost)| priced(event(k, "s1", t), cost, Some(price_id.0)));
+    db.ingest("/s1.jsonl", &events);
+    let buckets = |bucket: BucketSize| {
+        let f = filter(
+            "2026-01-01T23:03:00Z",
+            "2026-01-02T00:00:00Z",
+            bucket,
+            "UTC",
+        );
+        let b = db.store.cost_buckets(&f, BucketGroup::Harness).unwrap();
+        b.iter()
+            .map(|b| (b.start, b.cost.0, b.events, b.tokens.input))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        buckets(BucketSize::Minutes(5)),
+        [
+            (ts("2026-01-01T23:00:00Z"), 300, 2, 200),
+            (ts("2026-01-01T23:05:00Z"), 300, 1, 100),
+            (ts("2026-01-01T23:45:00Z"), 400, 1, 100),
+        ]
+    );
+    assert_eq!(
+        buckets(BucketSize::Minutes(1))
+            .iter()
+            .map(|b| b.0)
+            .collect::<Vec<_>>(),
+        [
+            ts("2026-01-01T23:04:00Z"),
+            ts("2026-01-01T23:05:00Z"),
+            ts("2026-01-01T23:47:00Z"),
+        ]
+    );
+    assert_eq!(
+        buckets(BucketSize::Hour),
+        [(ts("2026-01-01T23:00:00Z"), 1000, 4, 400)]
+    );
+}
+
+#[test]
+fn minute_buckets_by_project_and_harness_filter() {
+    let s = seed();
+    let mut f = two_days();
+    f.bucket = BucketSize::Minutes(10);
+    let b = s.db.store.cost_buckets(&f, BucketGroup::Project).unwrap();
+    let got: Vec<_> = b
+        .iter()
+        .map(|b| (b.start, b.key.as_str(), b.cost.0))
+        .collect();
+    assert_eq!(
+        got,
+        [
+            (ts("2026-01-01T22:30:00Z"), "/home/u/repo", 100),
+            (ts("2026-01-01T23:10:00Z"), "/home/u/repo", 200),
+            (ts("2026-01-02T08:00:00Z"), "", 0),
+        ]
+    );
+    f.harnesses = vec![HarnessId::CODEX];
+    let b = s.db.store.cost_buckets(&f, BucketGroup::Model).unwrap();
+    let got: Vec<_> = b.iter().map(|b| (b.key.as_str(), b.events)).collect();
+    assert_eq!(got, [("gpt-5", 1)]);
+}
+
+#[test]
 fn heatmap_in_local_time() {
     let s = seed();
     let cells = s.db.store.heatmap(&two_days()).unwrap();
@@ -393,4 +496,61 @@ fn type_cost_buckets_split_cost_by_token_type() {
         })
         .collect();
     assert_eq!(got, [(ts("2026-01-01T00:00:00Z"), 600, 1500, 90, 600)]);
+}
+
+#[test]
+fn type_cost_minute_buckets_match_rollups() {
+    let mut db = Db::new();
+    let price_id = db
+        .store
+        .insert_price(&price("claude-sonnet-4-5", "3", Some("0.30")))
+        .unwrap();
+    let events = [
+        priced(
+            event("k1", "s1", "2026-01-01T22:30:00Z"),
+            1395,
+            Some(price_id.0),
+        ),
+        priced(
+            event("k2", "s1", "2026-01-01T23:10:00Z"),
+            1395,
+            Some(price_id.0),
+        ),
+        PricedEvent::unpriced(event("k3", "s1", "2026-01-01T23:20:00Z")),
+    ];
+    db.ingest("/s1.jsonl", &events);
+    let mut f = two_days();
+    f.time_zone = "UTC".into();
+    let split = |f: &QueryFilter| {
+        db.store
+            .type_cost_buckets(f)
+            .unwrap()
+            .iter()
+            .map(|b| {
+                (
+                    b.start,
+                    b.input.0,
+                    b.output.0,
+                    b.cache_write.0,
+                    b.cache_read.0,
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    f.bucket = BucketSize::Minutes(15);
+    let minutes = split(&f);
+    assert_eq!(
+        minutes,
+        [
+            (ts("2026-01-01T22:30:00Z"), 300, 750, 45, 300),
+            (ts("2026-01-01T23:00:00Z"), 300, 750, 45, 300),
+        ]
+    );
+    f.bucket = BucketSize::Hour;
+    let hours: Vec<_> = split(&f)
+        .into_iter()
+        .map(|b| (b.1, b.2, b.3, b.4))
+        .collect();
+    let minutes: Vec<_> = minutes.into_iter().map(|b| (b.1, b.2, b.3, b.4)).collect();
+    assert_eq!(hours, minutes);
 }

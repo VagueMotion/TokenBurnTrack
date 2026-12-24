@@ -42,9 +42,9 @@ Download from the [latest release](https://github.com/VagueMotion/TokenBurnTrack
 
 | Platform | App | Download |
 |---|---|---|
-| Windows | `TokenBurnTrack-<version>-windows-x64.exe` | [![Download for Windows](https://img.shields.io/badge/Download-0078D4?style=for-the-badge&logo=data:image/svg%2bxml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCIgcm9sZT0iaW1nIj48ZyBmaWxsPSIjZmZmIj48cmVjdCB4PSIwIiB5PSIwIiB3aWR0aD0iMTEuNCIgaGVpZ2h0PSIxMS40Ii8+PHJlY3QgeD0iMTIuNiIgeT0iMCIgd2lkdGg9IjExLjQiIGhlaWdodD0iMTEuNCIvPjxyZWN0IHg9IjAiIHk9IjEyLjYiIHdpZHRoPSIxMS40IiBoZWlnaHQ9IjExLjQiLz48cmVjdCB4PSIxMi42IiB5PSIxMi42IiB3aWR0aD0iMTEuNCIgaGVpZ2h0PSIxMS40Ii8+PC9nPjwvc3ZnPgo=)](https://github.com/VagueMotion/TokenBurnTrack/releases/download/v1.1.4/TokenBurnTrack-1.1.4-windows-x64.exe) |
-| macOS | `TokenBurnTrack-<version>-macos-universal.dmg` | [![Download for macOS](https://img.shields.io/badge/Download-000000?style=for-the-badge&logo=apple&logoColor=white)](https://github.com/VagueMotion/TokenBurnTrack/releases/download/v1.1.4/TokenBurnTrack-1.1.4-macos-universal.dmg) |
-| Linux | `TokenBurnTrack-<version>-x86_64.flatpak` (preferred) or `.AppImage` | [![Download Flatpak for Linux](https://img.shields.io/badge/Download%20Flatpak-FCC624?style=for-the-badge&logo=linux&logoColor=black)](https://github.com/VagueMotion/TokenBurnTrack/releases/download/v1.1.4/TokenBurnTrack-1.1.4-x86_64.flatpak) [![Download AppImage for Linux](https://img.shields.io/badge/Download%20AppImage-FCC624?style=for-the-badge&logo=linux&logoColor=black)](https://github.com/VagueMotion/TokenBurnTrack/releases/download/v1.1.4/TokenBurnTrack-1.1.4-x86_64.AppImage) |
+| Windows | `TokenBurnTrack-<version>-windows-x64.exe` | [![Download for Windows](https://img.shields.io/badge/Download-0078D4?style=for-the-badge&logo=data:image/svg%2bxml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCIgcm9sZT0iaW1nIj48ZyBmaWxsPSIjZmZmIj48cmVjdCB4PSIwIiB5PSIwIiB3aWR0aD0iMTEuNCIgaGVpZ2h0PSIxMS40Ii8+PHJlY3QgeD0iMTIuNiIgeT0iMCIgd2lkdGg9IjExLjQiIGhlaWdodD0iMTEuNCIvPjxyZWN0IHg9IjAiIHk9IjEyLjYiIHdpZHRoPSIxMS40IiBoZWlnaHQ9IjExLjQiLz48cmVjdCB4PSIxMi42IiB5PSIxMi42IiB3aWR0aD0iMTEuNCIgaGVpZ2h0PSIxMS40Ii8+PC9nPjwvc3ZnPgo=)](https://github.com/VagueMotion/TokenBurnTrack/releases/download/v1.1.5/TokenBurnTrack-1.1.5-windows-x64.exe) |
+| macOS | `TokenBurnTrack-<version>-macos-universal.dmg` | [![Download for macOS](https://img.shields.io/badge/Download-000000?style=for-the-badge&logo=apple&logoColor=white)](https://github.com/VagueMotion/TokenBurnTrack/releases/download/v1.1.5/TokenBurnTrack-1.1.5-macos-universal.dmg) |
+| Linux | `TokenBurnTrack-<version>-x86_64.flatpak` (preferred) or `.AppImage` | [![Download Flatpak for Linux](https://img.shields.io/badge/Download%20Flatpak-FCC624?style=for-the-badge&logo=linux&logoColor=black)](https://github.com/VagueMotion/TokenBurnTrack/releases/download/v1.1.5/TokenBurnTrack-1.1.5-x86_64.flatpak) [![Download AppImage for Linux](https://img.shields.io/badge/Download%20AppImage-FCC624?style=for-the-badge&logo=linux&logoColor=black)](https://github.com/VagueMotion/TokenBurnTrack/releases/download/v1.1.5/TokenBurnTrack-1.1.5-x86_64.AppImage) |
 
 The app syncs on startup, every hour and on *Sync now*, but only while it is open. The
 daemon (`tbt-daemon`) is a small collector without a window that runs once an hour in
@@ -121,15 +121,18 @@ builds are in [docs/install.md](docs/install.md). Settings are in
   never counts anything twice, and a machine that slept catches up on the next run.
 - **Session linking.** Resumed and forked sessions are linked instead of double counted;
   subagent runs are linked to the session that started them.
-- **Worktree projects.** Sessions run in a git worktree count toward the main checkout's
-  project, also after the worktree is deleted if it was seen before, is a Claude Code
-  `.claude/worktrees` worktree, or git still lists it.
+- **Projects by git repository.** Sessions run in a subdirectory or a worktree count toward
+  the main checkout's project, also after the folder is deleted if it was seen before, is a
+  Claude Code `.claude/worktrees` worktree, or git still lists it. A deleted herdr or T3
+  worktree counts toward the repository its path names, if exactly one known project
+  matches and it still exists.
 - **Per-call cost.** Bundled prices, an optional LiteLLM import and your own overrides,
   versioned by date so a price change does not rewrite old costs. When a harness logs
   its own cost, both values are kept.
-- **Dashboards.** KPIs, hourly/daily usage by harness and by token type, top models and
-  projects, and a daily activity heatmap of the last year, each by cost or by tokens. Also
-  a sessions table with session detail, and CSV/JSON export.
+- **Dashboards.** KPIs, usage by harness and by token type (per day, per hour or down
+  to one minute), top models and projects, and a daily activity heatmap of the last year,
+  each by cost or by tokens. Also a sessions table with session detail, and CSV/JSON
+  export.
 - **Background collector.** `tbt-daemon` runs from a systemd user timer, a launchd agent
   or a Windows scheduled task, and shares a lock with the app so only one ingests at a
   time.

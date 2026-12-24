@@ -1,11 +1,13 @@
 use std::sync::Arc;
 
 use gpui::{
-    AnyView, App, Context, Decorations, Entity, Hsla, IntoElement, MouseButton, MouseMoveEvent,
-    ParentElement, Render, SharedString, Styled, Window, WindowControlArea, div, prelude::*, px,
+    AnyElement, AnyView, App, ClipboardItem, Context, Decorations, Entity, Hsla, IntoElement,
+    MouseButton, MouseMoveEvent, ParentElement, Render, SharedString, Styled, Window,
+    WindowControlArea, div, prelude::*, px,
 };
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::calendar::{Calendar, CalendarEvent, CalendarState, Date, Matcher};
+use gpui_component::menu::{DropdownMenu, PopupMenuItem};
 use gpui_component::popover::Popover;
 use gpui_component::tooltip::Tooltip;
 use gpui_component::{
@@ -16,7 +18,7 @@ use jiff::Timestamp;
 use jiff::civil::Weekday;
 use tbt_core::{HarnessId, SessionId};
 
-use crate::app_state::{AppState, AppStateEvent, DateRange};
+use crate::app_state::{AppState, AppStateEvent, DateRange, Resolution};
 use crate::collector_bridge::{CollectorBridge, SyncSource};
 use crate::data::DataSource;
 use crate::pages::Page;
@@ -31,6 +33,8 @@ use crate::{ui_state, window_state};
 
 const REPO_URL: &str = "https://github.com/VagueMotion/TokenBurnTrack";
 const TOP_HARNESSES: usize = 3;
+const NARROW_TOP_HARNESSES: usize = 2;
+const NARROW_WINDOW: f32 = 1280.;
 const SIDEBAR_WIDTH: f32 = 200.;
 const TITLE_BAR_HEIGHT: f32 = 34.;
 const TOP_BAR_HEIGHT: f32 = 52.;
@@ -171,17 +175,31 @@ impl Workspace {
         .detach();
     }
 
-    fn restore_ui_state(&mut self, path: std::path::PathBuf) {
-        self.metric = ui_state::load(&path).metric;
+    fn restore_ui_state(&mut self, path: std::path::PathBuf, cx: &mut Context<Self>) {
+        let state = ui_state::load(&path);
+        self.metric = state.metric;
+        let long = state.long_resolution.unwrap_or(Resolution::Day);
+        self.app_state.update(cx, |s, cx| {
+            s.restore_resolutions(state.resolution, long, cx)
+        });
         self.ui_state_path = Some(path);
     }
 
     fn remember_metric(&mut self, metric: Metric, cx: &mut Context<Self>) {
         self.metric = metric;
+        self.save_ui_state(cx);
+    }
+
+    fn save_ui_state(&mut self, cx: &mut Context<Self>) {
         let Some(path) = self.ui_state_path.clone() else {
             return;
         };
-        let state = ui_state::UiState { metric };
+        let app_state = self.app_state.read(cx);
+        let state = ui_state::UiState {
+            metric: self.metric,
+            resolution: app_state.short_resolution,
+            long_resolution: Some(app_state.long_resolution),
+        };
         self.ui_save = Some(cx.background_spawn(async move {
             ui_state::save(&path, &state).ok();
         }));
@@ -208,6 +226,7 @@ impl Workspace {
                     this.detail = None;
                     cx.notify();
                 }
+                AppStateEvent::ResolutionChanged => this.save_ui_state(cx),
                 _ => {}
             },
         )
@@ -632,42 +651,61 @@ impl Workspace {
         } else {
             t.muted_foreground
         };
-        h_flex()
+        let status = div()
+            .id("sync-status")
+            .debug_selector(|| "sync-status".into())
+            .flex_1()
+            .min_w_0()
+            .overflow_hidden()
+            .whitespace_nowrap()
+            .text_ellipsis()
+            .text_xs()
+            .text_color(color)
+            .child(state.sync_status(now))
+            .when_some(state.sync_tooltip(now), |d, tip| {
+                d.tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+            });
+        let sync_now = Button::new("sync-now")
+            .debug_selector(|| "sync-now".into())
+            .flex_none()
+            .small()
+            .primary()
+            .loading(state.syncing || state.daemon_busy)
+            .disabled(!state.sync_available)
+            .when(!state.sync_available, |b| {
+                b.tooltip("Sync is off: no collector is available")
+            })
+            .label("Sync now")
+            .on_click(cx.listener(|this, _, _, cx| this.sync_now(cx)));
+        let Some(error) = state.failed_sync_error().map(str::to_owned) else {
+            return h_flex()
+                .id("sidebar-sync")
+                .gap_2()
+                .items_center()
+                .px_3()
+                .py_1p5()
+                .child(status)
+                .child(sync_now)
+                .into_any_element();
+        };
+        let copy = Button::new("copy-sync-error")
+            .debug_selector(|| "copy-sync-error".into())
+            .flex_none()
+            .ghost()
+            .xsmall()
+            .icon(IconName::Copy)
+            .tooltip("Copy error")
+            .on_click(move |_, _, cx| {
+                cx.write_to_clipboard(ClipboardItem::new_string(error.clone()));
+            });
+        v_flex()
             .id("sidebar-sync")
-            .gap_2()
-            .items_center()
+            .gap_1()
             .px_3()
             .py_1p5()
-            .child(
-                div()
-                    .id("sync-status")
-                    .debug_selector(|| "sync-status".into())
-                    .flex_1()
-                    .min_w_0()
-                    .overflow_hidden()
-                    .whitespace_nowrap()
-                    .text_ellipsis()
-                    .text_xs()
-                    .text_color(color)
-                    .child(state.sync_status(now))
-                    .when_some(state.sync_tooltip(now), |d, tip| {
-                        d.tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
-                    }),
-            )
-            .child(
-                Button::new("sync-now")
-                    .debug_selector(|| "sync-now".into())
-                    .flex_none()
-                    .small()
-                    .primary()
-                    .loading(state.syncing || state.daemon_busy)
-                    .disabled(!state.sync_available)
-                    .when(!state.sync_available, |b| {
-                        b.tooltip("Sync is off: no collector is available")
-                    })
-                    .label("Sync now")
-                    .on_click(cx.listener(|this, _, _, cx| this.sync_now(cx))),
-            )
+            .child(h_flex().gap_1().items_center().child(status).child(copy))
+            .child(h_flex().justify_end().child(sync_now))
+            .into_any_element()
     }
 
     fn render_metric_toggle(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
@@ -753,13 +791,18 @@ impl Workspace {
             })
     }
 
-    fn render_harness_menu(&self, state: &AppState, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_harness_menu(
+        &self,
+        state: &AppState,
+        top: usize,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let t = cx.theme();
         let (fg, muted, hover) = (t.foreground, t.muted_foreground, t.secondary_hover);
         let hidden = state
             .harnesses
             .iter()
-            .skip(TOP_HARNESSES)
+            .skip(top)
             .filter(|h| state.is_selected(&h.id))
             .count();
         let label = if hidden > 0 {
@@ -814,7 +857,38 @@ impl Workspace {
             .child(v_flex().min_w(px(180.)).gap_0p5().children(rows))
     }
 
-    fn render_top_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_resolution_menu(&self, state: &AppState) -> AnyElement {
+        let button = Button::new("resolution-menu")
+            .debug_selector(|| "resolution-menu".into())
+            .small()
+            .ghost()
+            .dropdown_caret(true)
+            .tooltip("Chart resolution");
+        let current = state.resolution();
+        let options = state.range.resolutions();
+        let app_state = self.app_state.downgrade();
+        button
+            .label(current.short_label())
+            .disabled(options.len() < 2)
+            .dropdown_menu(move |mut menu, _, _| {
+                for &r in options {
+                    let app_state = app_state.clone();
+                    menu = menu.item(
+                        PopupMenuItem::new(r.label())
+                            .checked(r == current)
+                            .on_click(move |_, _, cx| {
+                                app_state
+                                    .update(cx, |s, cx| s.change_resolution(r, cx))
+                                    .ok();
+                            }),
+                    );
+                }
+                menu
+            })
+            .into_any_element()
+    }
+
+    fn render_top_bar(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let state = self.app_state.read(cx).clone();
         let t = cx.theme();
         let border = t.border;
@@ -856,7 +930,8 @@ impl Workspace {
                 IconName::ChevronRight,
                 1,
                 state.range.shift(1, now, &tz).is_none(),
-            ));
+            ))
+            .child(self.render_resolution_menu(&state));
         let mut chips = vec![
             self.chip(
                 "harness-all".into(),
@@ -868,7 +943,12 @@ impl Workspace {
             )
             .into_any_element(),
         ];
-        for h in state.harnesses.iter().take(TOP_HARNESSES) {
+        let top = if window.viewport_size().width < px(NARROW_WINDOW) {
+            NARROW_TOP_HARNESSES
+        } else {
+            TOP_HARNESSES
+        };
+        for h in state.harnesses.iter().take(top) {
             chips.push(
                 self.chip(
                     format!("harness-{}", h.id).into(),
@@ -881,8 +961,8 @@ impl Workspace {
                 .into_any_element(),
             );
         }
-        if state.harnesses.len() > TOP_HARNESSES {
-            chips.push(self.render_harness_menu(&state, cx).into_any_element());
+        if state.harnesses.len() > top {
+            chips.push(self.render_harness_menu(&state, top, cx).into_any_element());
         }
         let filters_apply = match (self.page, &self.settings) {
             (Page::Settings, Some(settings)) => settings.read(cx).uses_filters(),
@@ -946,7 +1026,7 @@ impl Render for Workspace {
                     .h_full()
                     .min_w_0()
                     .children(self.render_title_bar(window, cx))
-                    .child(self.render_top_bar(cx))
+                    .child(self.render_top_bar(window, cx))
                     .child(div().flex_1().min_h_0().child(page)),
             )
     }
@@ -987,7 +1067,7 @@ pub fn open_main_window(shared: Shared, start: Page, cx: &mut App) -> anyhow::Re
                 view.update(cx, |this, cx| this.persist_window_state(path, window, cx));
             }
             if let Some(path) = ui_state_path {
-                view.update(cx, |this, _| this.restore_ui_state(path));
+                view.update(cx, |this, cx| this.restore_ui_state(path, cx));
             }
             cx.new(|cx| gpui_component::Root::new(view, window, cx))
         },
@@ -1108,6 +1188,8 @@ mod tests {
             &path,
             &ui_state::UiState {
                 metric: Metric::Tokens,
+                resolution: Resolution::Min10,
+                long_resolution: Some(Resolution::Hour12),
             },
         )
         .unwrap();
@@ -1117,7 +1199,7 @@ mod tests {
                 let data = Arc::new(MockData::new(7, data::now()));
                 let view = cx
                     .new(|cx| Workspace::new(data, SyncSource::Mock, Page::Dashboard, window, cx));
-                view.update(cx, |this, _| this.restore_ui_state(path.clone()));
+                view.update(cx, |this, cx| this.restore_ui_state(path.clone(), cx));
                 workspace = Some(view.clone());
                 cx.new(|cx| gpui_component::Root::new(view, window, cx))
             })
@@ -1140,7 +1222,27 @@ mod tests {
         cx.simulate_click(cost, Modifiers::default());
         let task = cx.update(|_, cx| workspace.update(cx, |w, _| w.ui_save.take()));
         task.unwrap().await;
-        assert_eq!(ui_state::load(&path).metric, Metric::Cost);
+        assert_eq!(
+            ui_state::load(&path),
+            ui_state::UiState {
+                metric: Metric::Cost,
+                resolution: Resolution::Min10,
+                long_resolution: Some(Resolution::Hour12),
+            }
+        );
+
+        let resolution = cx.update(|_, cx| workspace.read(cx).app_state.read(cx).resolution());
+        assert_eq!(resolution, Resolution::Hour12);
+        assert!(cx.debug_bounds("resolution-menu").is_some());
+        cx.update(|_, cx| {
+            let app_state = workspace.read(cx).app_state.clone();
+            app_state.update(cx, |s, cx| s.change_resolution(Resolution::Hour3, cx));
+        });
+        let task = cx.update(|_, cx| workspace.update(cx, |w, _| w.ui_save.take()));
+        task.unwrap().await;
+        let saved = ui_state::load(&path);
+        assert_eq!(saved.resolution, Resolution::Min10);
+        assert_eq!(saved.long_resolution, Some(Resolution::Hour3));
 
         cx.update(|window, cx| {
             workspace.update(cx, |w, cx| {
