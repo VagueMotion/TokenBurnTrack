@@ -204,9 +204,9 @@ mod tests {
     #[test]
     fn multi_hour_buckets_follow_local_time_across_dst() {
         let tz = time_zone("Europe/Berlin");
-        for (first, last) in [
-            ((2026, 3, 28), (2026, 3, 31)),
-            ((2026, 10, 24), (2026, 10, 27)),
+        for (first, last, noon) in [
+            ((2026, 3, 28), (2026, 3, 31), "Mar 28 12:00"),
+            ((2026, 10, 24), (2026, 10, 27), "Oct 24 12:00"),
         ] {
             let at = |(y, m, d)| {
                 jiff::civil::date(y, m, d)
@@ -233,13 +233,9 @@ mod tests {
                     BucketSize::Hours(12),
                     &tz
                 )[1],
-                format!("{} 12:00", first_label(first))
+                noon
             );
         }
-    }
-
-    fn first_label((_, m, d): (i16, i8, i8)) -> String {
-        format!("{} {d}", if m == 3 { "Mar" } else { "Oct" })
     }
 
     #[test]
