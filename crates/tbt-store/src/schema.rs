@@ -152,11 +152,22 @@ const V3: &str = r#"
 CREATE TABLE worktree (path TEXT PRIMARY KEY, main TEXT NOT NULL) WITHOUT ROWID;
 "#;
 
+const V4: &str = r#"
+CREATE TABLE sync_peer_day (
+  machine_id TEXT NOT NULL, day TEXT NOT NULL, hash TEXT NOT NULL,
+  PRIMARY KEY(machine_id, day)
+) WITHOUT ROWID;
+
+ALTER TABLE message ADD COLUMN imported INTEGER NOT NULL DEFAULT 0;
+CREATE INDEX ix_message_local_ts ON message(ts) WHERE imported = 0;
+"#;
+
 pub(crate) fn migrations() -> Migrations<'static> {
     Migrations::new(vec![
         M::up(V1).foreign_key_check(),
         M::up(V2).foreign_key_check(),
         M::up(V3).foreign_key_check(),
+        M::up(V4).foreign_key_check(),
     ])
 }
 

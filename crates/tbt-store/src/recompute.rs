@@ -1,11 +1,47 @@
 use std::collections::BTreeSet;
 
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, Row, params};
 use tbt_core::{EventId, HarnessId, Hour, Micros, PriceId, SessionId, Timestamp, UsageEvent};
 
 use crate::api::{Affected, CostUpdate, RecomputeFilter, RecomputeRow, Result};
 use crate::db::{DbTs, Params, fmt_ts, to_u64};
 use crate::ingest::update_active_seconds;
+
+pub(crate) const EVENT_ROWS: &str = "SELECT e.id, e.session_id, e.harness_id, e.dedup_key,
+        s.ext_id, e.ts, e.provider, e.model, e.input_tokens, e.output_tokens,
+        e.cache_write_5m_tokens, e.cache_write_1h_tokens, e.cache_read_tokens,
+        e.reasoning_tokens, e.reported_cost_micros,
+        CASE WHEN e.project_id = 0 THEN NULL ELSE pr.path END, e.cost_micros, e.price_id
+     FROM usage_event e
+     JOIN session s ON s.id = e.session_id
+     JOIN project pr ON pr.id = e.project_id";
+
+pub(crate) fn event_row(r: &Row<'_>) -> rusqlite::Result<RecomputeRow> {
+    Ok(RecomputeRow {
+        id: EventId(r.get(0)?),
+        session: SessionId(r.get(1)?),
+        event: UsageEvent {
+            harness: HarnessId::new(r.get::<_, String>(2)?),
+            dedup_key: r.get(3)?,
+            session_ext_id: r.get(4)?,
+            ts: r.get::<_, DbTs>(5)?.0,
+            provider: r.get(6)?,
+            model: r.get(7)?,
+            input_tokens: to_u64(r.get(8)?),
+            output_tokens: to_u64(r.get(9)?),
+            cache_write_5m_tokens: to_u64(r.get(10)?),
+            cache_write_1h_tokens: to_u64(r.get(11)?),
+            cache_read_tokens: to_u64(r.get(12)?),
+            reasoning_tokens: to_u64(r.get(13)?),
+            reported_cost: r.get::<_, Option<i64>>(14)?.map(|m| Micros(m).to_usd()),
+            project_path: r.get(15)?,
+            git_branch: None,
+            raw: None,
+        },
+        cost: Micros(r.get(16)?),
+        price_id: r.get::<_, Option<i64>>(17)?.map(PriceId),
+    })
+}
 
 pub(crate) fn events_for_recompute(
     conn: &Connection,
@@ -15,15 +51,7 @@ pub(crate) fn events_for_recompute(
 ) -> Result<Vec<RecomputeRow>> {
     let mut p = Params::default();
     let mut sql = format!(
-        "SELECT e.id, e.session_id, e.harness_id, e.dedup_key, s.ext_id, e.ts, e.provider,
-                e.model, e.input_tokens, e.output_tokens, e.cache_write_5m_tokens,
-                e.cache_write_1h_tokens, e.cache_read_tokens, e.reasoning_tokens,
-                e.reported_cost_micros, CASE WHEN e.project_id = 0 THEN NULL ELSE pr.path END,
-                e.cost_micros, e.price_id
-         FROM usage_event e
-         JOIN session s ON s.id = e.session_id
-         JOIN project pr ON pr.id = e.project_id
-         WHERE e.id > {}",
+        "{EVENT_ROWS} WHERE e.id > {}",
         p.push(after.map_or(i64::MIN, |a| a.0))
     );
     if let Some(id) = filter.price_id {
@@ -56,32 +84,7 @@ pub(crate) fn events_for_recompute(
     );
 
     let mut stmt = conn.prepare(&sql)?;
-    let rows = stmt.query_map(p.iter(), |r| {
-        Ok(RecomputeRow {
-            id: EventId(r.get(0)?),
-            session: SessionId(r.get(1)?),
-            event: UsageEvent {
-                harness: HarnessId::new(r.get::<_, String>(2)?),
-                dedup_key: r.get(3)?,
-                session_ext_id: r.get(4)?,
-                ts: r.get::<_, DbTs>(5)?.0,
-                provider: r.get(6)?,
-                model: r.get(7)?,
-                input_tokens: to_u64(r.get(8)?),
-                output_tokens: to_u64(r.get(9)?),
-                cache_write_5m_tokens: to_u64(r.get(10)?),
-                cache_write_1h_tokens: to_u64(r.get(11)?),
-                cache_read_tokens: to_u64(r.get(12)?),
-                reasoning_tokens: to_u64(r.get(13)?),
-                reported_cost: r.get::<_, Option<i64>>(14)?.map(|m| Micros(m).to_usd()),
-                project_path: r.get(15)?,
-                git_branch: None,
-                raw: None,
-            },
-            cost: Micros(r.get(16)?),
-            price_id: r.get::<_, Option<i64>>(17)?.map(PriceId),
-        })
-    })?;
+    let rows = stmt.query_map(p.iter(), event_row)?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 

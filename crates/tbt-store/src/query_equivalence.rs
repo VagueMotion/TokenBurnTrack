@@ -134,7 +134,7 @@ fn seeded(evs: &[Ev], cuts: &[usize]) -> Connection {
             let tx = conn.unchecked_transaction().unwrap();
             let src: SourceFileId =
                 ingest::source_file(&tx, harness(codex).as_str(), Path::new("/src")).unwrap();
-            ingest::insert_events(&tx, src, &part).unwrap();
+            ingest::insert_events(&tx, Some(src), &part).unwrap();
             tx.commit().unwrap();
         }
         rest = tail;
@@ -293,6 +293,8 @@ proptest! {
         conn.execute_batch(
             "DROP TABLE hourly_model_usage; DROP TABLE hourly_session_usage;
              DROP INDEX ix_session_resumed; DROP TABLE worktree;
+             DROP TABLE sync_peer_day; DROP INDEX ix_message_local_ts;
+             ALTER TABLE message DROP COLUMN imported;
              PRAGMA user_version = 1;",
         )
         .unwrap();

@@ -1,14 +1,17 @@
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+use jiff::civil::Date;
 use jiff::tz::TimeZone;
 use rusqlite::TransactionBehavior;
 use serde::{Deserialize, Serialize};
 use tbt_core::{
     Cursor, EventId, HarnessId, Hour, MessageKind, MessageRecord, MessageRole, Micros, ModelPrice,
-    ParseWarning, PriceId, PricedEvent, ProjectId, RunId, SessionId, SessionUpsert, SourceFileId,
-    TimeRange, Timestamp, TokenCounts, UsageEvent,
+    ParseWarning, PriceId, PricedEvent, PrivacyLevel, ProjectId, RunId, SessionId, SessionUpsert,
+    SourceFileId, TimeRange, Timestamp, TokenCounts, UsageEvent,
 };
 
+use crate::sync::{self, DayBundle};
 use crate::{admin, ingest, query, recompute, schema};
 
 pub type Result<T, E = StoreError> = std::result::Result<T, E>;
@@ -27,6 +30,8 @@ pub enum StoreError {
     NotFound(String),
     #[error("invalid stored data: {0}")]
     Corrupt(String),
+    #[error("invalid sync bundle: {0}")]
+    InvalidBundle(String),
     #[error("database is read-only")]
     ReadOnly,
 }
@@ -243,6 +248,44 @@ impl Store {
     pub fn ingest_runs(&self, limit: usize) -> Result<Vec<IngestRunSummary>> {
         admin::ingest_runs(&self.conn, limit)
     }
+
+    /// The content hash of every UTC day with rows read on this machine.
+    pub fn day_manifest(&self, privacy: PrivacyLevel) -> Result<BTreeMap<Date, String>> {
+        let tx = self.conn.unchecked_transaction()?;
+        sync::day_manifest(&tx, privacy)
+    }
+
+    /// The rows read on this machine for one UTC day; empty if there are none.
+    pub fn export_day(
+        &self,
+        machine_id: &str,
+        day: Date,
+        privacy: PrivacyLevel,
+    ) -> Result<DayBundle> {
+        let tx = self.conn.unchecked_transaction()?;
+        sync::export_day(&tx, machine_id, day, privacy)
+    }
+
+    /// The hash of each day last imported from a peer.
+    pub fn imported_days(&self, machine_id: &str) -> Result<BTreeMap<Date, String>> {
+        sync::imported_days(&self.conn, machine_id)
+    }
+
+    /// Imports a peer's day in one transaction. Returns the number of new events.
+    pub fn import_day(
+        &mut self,
+        bundle: DayBundle,
+        price: impl Fn(UsageEvent) -> PricedEvent,
+        privacy: PrivacyLevel,
+    ) -> Result<usize> {
+        self.writable()?;
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let inserted = sync::import_day(&tx, bundle, price, privacy)?;
+        tx.commit()?;
+        Ok(inserted)
+    }
 }
 
 impl Drop for Store {
@@ -305,11 +348,11 @@ impl SourceTx<'_> {
     }
 
     pub fn insert_events(&mut self, events: &[PricedEvent]) -> Result<usize> {
-        ingest::insert_events(&self.tx, self.source_file, events)
+        ingest::insert_events(&self.tx, Some(self.source_file), events)
     }
 
     pub fn insert_messages(&mut self, messages: &[MessageRecord]) -> Result<usize> {
-        ingest::insert_messages(&self.tx, self.harness.as_str(), messages)
+        ingest::insert_messages(&self.tx, self.harness.as_str(), messages, false)
     }
 
     pub fn save_cursor(&mut self, cursor: &Cursor, now: Timestamp) -> Result<()> {

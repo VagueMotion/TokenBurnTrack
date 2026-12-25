@@ -7080,6 +7080,7 @@ dependencies = [
 name = "tbt-store"
 version = "1.2.0"
 dependencies = [
+ "blake3",
  "directories",
  "jiff",
  "proptest",

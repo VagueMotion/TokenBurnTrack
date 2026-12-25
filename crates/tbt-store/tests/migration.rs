@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use common::*;
 use rusqlite::Connection;
-use tbt_core::{HarnessId, Micros, TimeRange};
+use tbt_core::{HarnessId, Micros, PrivacyLevel, TimeRange};
 use tbt_store::{BucketGroup, BucketSize, QueryFilter, Store};
 use tempfile::TempDir;
 
@@ -372,4 +372,39 @@ fn current_code_ingests_into_the_migrated_wave2_db() {
     let kpi = store.kpi_summary(&all_time()).unwrap();
     assert_eq!(kpi.events, TOTAL_EVENTS + 1);
     assert_eq!(kpi.cost, Micros(TOTAL_COST + 7));
+}
+
+#[test]
+fn v3_data_is_kept_and_counts_as_read_on_this_machine() {
+    let copy = migrated();
+    let conn = Connection::open(&copy.path).unwrap();
+    conn.execute_batch(
+        "DROP TABLE sync_peer_day; DROP INDEX ix_message_local_ts;
+         ALTER TABLE message DROP COLUMN imported; PRAGMA user_version = 3;",
+    )
+    .unwrap();
+    let before = (hourly(&conn), sessions(&conn), count(&conn, "message"));
+
+    let store = Store::open(&copy.path).unwrap();
+    assert_eq!(user_version(&conn), 4);
+    assert_eq!(
+        (hourly(&conn), sessions(&conn), count(&conn, "message")),
+        before
+    );
+
+    let mut events = 0;
+    let mut messages = 0;
+    for day in store
+        .day_manifest(PrivacyLevel::MetadataOnly)
+        .unwrap()
+        .keys()
+    {
+        let bundle = store
+            .export_day("a", *day, PrivacyLevel::MetadataOnly)
+            .unwrap();
+        events += bundle.events.len() as u64;
+        messages += bundle.messages.values().map(Vec::len).sum::<usize>();
+    }
+    assert_eq!(events, TOTAL_EVENTS);
+    assert_eq!(messages as i64, before.2);
 }

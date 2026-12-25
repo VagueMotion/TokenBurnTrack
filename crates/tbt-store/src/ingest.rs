@@ -448,7 +448,7 @@ fn session_for(
 
 pub(crate) fn insert_events(
     conn: &Connection,
-    source: SourceFileId,
+    source: Option<SourceFileId>,
     events: &[PricedEvent],
 ) -> Result<usize> {
     let mut sessions: HashMap<(&str, &str), CachedSession> = HashMap::new();
@@ -520,7 +520,7 @@ pub(crate) fn insert_events(
                     pe.cost.0,
                     e.reported_cost.map(|c| Micros::from_usd(c).0),
                     pe.price_id.map(|p| p.0),
-                    source.0,
+                    source.map(|s| s.0),
                     bucket_project,
                     e.raw.as_ref().map(|r| r.get()),
                 ],
@@ -736,13 +736,15 @@ pub(crate) fn insert_messages(
     conn: &Connection,
     harness: &str,
     messages: &[MessageRecord],
+    imported: bool,
 ) -> Result<usize> {
     let mut sessions: HashMap<&str, i64> = HashMap::new();
     let mut find_event =
         conn.prepare_cached("SELECT id FROM usage_event WHERE harness_id = ?1 AND dedup_key = ?2")?;
     let mut insert = conn.prepare_cached(
-        "INSERT INTO message(session_id, key, ts, role, kind, tool_name, preview, usage_event_id)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+        "INSERT INTO message(session_id, key, ts, role, kind, tool_name, preview, usage_event_id,
+                             imported)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
          ON CONFLICT(session_id, key) DO NOTHING",
     )?;
     let mut link = conn.prepare_cached(
@@ -780,7 +782,8 @@ pub(crate) fn insert_messages(
             m.kind.map(|k| k.as_str()),
             m.tool_name,
             m.preview,
-            event
+            event,
+            imported
         ])?;
         if n > 0 {
             inserted += 1;
