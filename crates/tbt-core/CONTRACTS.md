@@ -48,6 +48,21 @@ consumed, and reading stops at the size seen at open. If the caller stops early,
 unset so the next run does not skip the rest. Adapters with extra state embed `FileCursor` with
 `#[serde(flatten)]`.
 
+## Peer sync
+
+- **Imported rows** come from another PC: events have `source_file_id = NULL`, messages have
+  `imported = 1`. Always insert events read on this machine with their source file.
+- **Only rows read on this machine are exported**, so nothing echoes between PCs.
+- **Never exported:** `cost_micros`, `price_id`, `raw_json`, `cumulative_json`, prices,
+  settings and the operating system's machine id. The receiver prices events with its own
+  catalog. Messages go through `PrivacyLevel::apply` on both sides, and `Off` also leaves out
+  session titles.
+- **Goose** ids are unique only inside one database, so the receiver prefixes session ids
+  (also parent and resumed-from) and event keys (also in messages) with `<machine_id>/`.
+- **The hash of a `DayBundle`** covers its exported content (sessions, events, messages) in an
+  order that does not depend on row ids. A new exported field changes every hash, so all days
+  are sent again. The receiver treats the hash as opaque.
+
 ## Cumulative counters across resumed sessions (decision)
 
 Adopted the plan's proposal, made concrete:

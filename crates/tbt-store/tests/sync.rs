@@ -591,6 +591,22 @@ fn parent_without_rows_is_sent_and_linked() {
 }
 
 #[test]
+fn titles_are_not_sent_with_privacy_off() {
+    let mut a = Db::new();
+    let end = "2026-05-01T11:00:00Z";
+    let usage = [event("k", "s", "2026-05-01T10:00:00Z")];
+    read(&mut a, &CC, &[titled(Some("secret"), end)], &usage, &[]);
+    for (level, sent) in [
+        (PrivacyLevel::Off, None),
+        (PrivacyLevel::MetadataOnly, Some("secret")),
+    ] {
+        let day = *a.store.day_manifest(level).unwrap().keys().next().unwrap();
+        let bundle = a.store.export_day("a", day, level).unwrap();
+        assert_eq!(bundle.sessions[0].title.as_deref(), sent);
+    }
+}
+
+#[test]
 fn both_sides_apply_their_own_privacy() {
     let mut a = Db::new();
     read(

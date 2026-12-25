@@ -119,7 +119,13 @@ pub(crate) fn export_day(
         }
     }
 
-    let sessions = export_sessions(conn, &touched)?;
+    let mut sessions = export_sessions(conn, &touched)?;
+    if privacy == PrivacyLevel::Off {
+        // A title often quotes the first message.
+        for s in &mut sessions {
+            s.title = None;
+        }
+    }
     let hash = content_hash(&(&sessions, &events, &messages))?;
     Ok(DayBundle {
         machine_id: machine_id.to_owned(),
