@@ -65,7 +65,8 @@ The timer fires hourly (`OnCalendar=hourly`) with a fixed per-machine delay of u
 `Type=oneshot` run of `tbt-daemon --once` at `Nice=10` with idle I/O priority. It is
 sandboxed: the file system is read-only except the data directory
 (`ProtectSystem=strict` + `ReadWritePaths=`), with no network, a private `/tmp` and
-`NoNewPrivileges`. If you later change `data_dir` in the config, run `install` again,
+`NoNewPrivileges`. [Syncing with another PC](#sync-between-pcs-and-the-systemd-service)
+loosens this. If you later change `data_dir` in the config, run `install` again,
 or the service cannot write to the new directory.
 
 User services do not see variables exported by your shell. If you set `TBT_DATA_DIR` or
@@ -81,7 +82,7 @@ tbt-daemon uninstall                        # disable, stop, remove the files
 
 **Manual install.** The files in [`packaging/systemd/`](../packaging/systemd) work as they
 are when the binary is `~/.local/bin/tbt-daemon` and the data directory is
-`~/.local/share/tokenburntrack`:
+`~/.local/share/tokenburntrack`. They do not allow sync between PCs; use `install` for that.
 
 ```sh
 mkdir -p ~/.config/systemd/user ~/.local/share/tokenburntrack
@@ -94,6 +95,31 @@ For the launcher entry, copy `packaging/linux/io.VagueMotion.TokenBurnTrack.desk
 `~/.local/share/applications/` and `packaging/icons/io.VagueMotion.TokenBurnTrack.svg`
 to `~/.local/share/icons/hicolor/scalable/apps/` (`Exec=tbt-app` expects `tbt-app` in
 `PATH`).
+
+### Sync between PCs and the systemd service
+
+Run `tbt-daemon install` again, with the same options as before, after you add, change or
+remove a [`[[sync]]` table](configuration.md#sync-between-pcs). The sandbox blocks a new
+target until you do.
+
+- A **folder** target only makes that folder writable for the service.
+- An **SSH** target gives the service network access and removes `ProtectSystem`,
+  `ReadWritePaths`, `PrivateTmp`, `PrivateDevices`, `ProtectKernelTunables` and
+  `ProtectControlGroups`, because OpenSSH refuses its own config files under them. The
+  file system is then no longer read-only for the service. `NoNewPrivileges` and the other
+  restrictions stay.
+
+If your SSH key has a passphrase, the service also needs to find your SSH agent. Run
+`systemctl --user edit tbt-daemon.service` and add the path that `echo $SSH_AUTH_SOCK`
+prints. It must be the same after every login:
+
+```ini
+[Service]
+Environment=SSH_AUTH_SOCK=/run/user/1000/ssh-agent.socket
+```
+
+`tbt-daemon sync` runs in your shell, outside the sandbox. To test the service itself, run
+`systemctl --user start tbt-daemon.service` and look for `sync with … failed` in its journal.
 
 ## Linux (Flatpak)
 
@@ -195,6 +221,7 @@ Unregister-ScheduledTask -TaskName 'tbt-daemon' -TaskPath '\TokenBurnTrack\' -Co
 tbt-daemon --once                    # one ingest run, then exit
 tbt-daemon                           # stay running; ingest at startup and every sync_interval_minutes
 tbt-daemon --once --trigger manual   # record the run as manual
+tbt-daemon sync                      # sync with the PCs in [[sync]] now; fails if one does
 ```
 
 A run that finds the collector lock taken (the app is ingesting) prints a message and

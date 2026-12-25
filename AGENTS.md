@@ -3,7 +3,8 @@
 TokenBurnTrack reads the local log files of AI coding agents ("harnesses"), turns them
 into token usage and cost, stores them in a local SQLite database and shows them in a
 desktop app (GPUI). A headless daemon collects on a schedule while the app is closed.
-Nothing is ever sent off the machine, and harness source files are only ever read.
+Usage data never leaves the machine unless the user turns on sync with their other PCs
+(`[[sync]]` in `config.toml`), and harness source files are only ever read.
 
 ## Workspace
 

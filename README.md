@@ -33,8 +33,9 @@
 </p>
 
 > [!NOTE]
-> Your usage data never leaves your machine. TokenBurnTrack only reads the agents' log
-> files, and keeps your history after the agents delete or rotate them.
+> Your usage data never leaves your machine unless you turn on sync with your other PCs.
+> TokenBurnTrack only reads the agents' log files, and keeps your history after the agents
+> delete or rotate them.
 
 ## 🚀 Quick start
 
@@ -136,6 +137,8 @@ builds are in [docs/install.md](docs/install.md). Settings are in
 - **Background collector.** `tbt-daemon` runs from a systemd user timer, a launchd agent
   or a Windows scheduled task, and shares a lock with the app so only one ingests at a
   time.
+- **Sync between PCs.** Optionally see the usage of all your PCs on each of them,
+  [over SSH or a shared folder](docs/configuration.md#sync-between-pcs).
 
 ## 🖼️ Screenshots
 
@@ -176,8 +179,9 @@ and how to read a harness from another location in
 
 ## 🔒 Privacy
 
-Everything stays on your machine. The data directory
-(`~/.local/share/tokenburntrack` on Linux) holds:
+Everything stays on your machine unless you turn on
+[sync between PCs](docs/configuration.md#sync-between-pcs), which is off by default. The data
+directory (`~/.local/share/tokenburntrack` on Linux) holds:
 
 - `tbt.sqlite`: sessions, one row per API call (time, harness, provider, model, token
   counts by type, computed and reported cost, project path, git branch, and the raw
@@ -196,11 +200,12 @@ Message content depends on the `privacy` setting:
 | `metadata_only` (default) | role, kind, tool name, timestamps; no text |
 | `truncated_preview` | the above plus the first 280 characters of the text |
 
-No usage data is sent anywhere. The app makes two kinds of request: at startup it asks
+Without sync, no usage data is sent anywhere. With it, usage goes only between the PCs and
+folders you set up. Apart from sync, the app makes two kinds of request: at startup it asks
 GitHub for the latest release to tell you about a new version (turn this off in
 Settings → General or with `check_for_updates = false`), and the optional LiteLLM price
 import downloads the public price list when you click it in Settings. The systemd unit
-runs the daemon without network access.
+runs the daemon without network access, unless you sync over SSH.
 
 ## 📄 License
 
