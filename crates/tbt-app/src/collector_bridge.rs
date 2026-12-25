@@ -10,7 +10,9 @@ use jiff::{SignedDuration, Timestamp};
 use notify::event::{EventKind, ModifyKind};
 use notify::{RecommendedWatcher, RecursiveMode, Watcher};
 use tbt_collector::scheduler::{MAX_SLEEP_CHUNK, next_tick};
-use tbt_collector::{Collector, CollectorConfig, ConfigError, IngestFinished, RunOutcome};
+use tbt_collector::{
+    Collector, CollectorConfig, ConfigError, IngestFinished, PeerSyncReport, RunOutcome,
+};
 use tbt_core::HarnessId;
 use tbt_store::{HarnessConfig, HarnessStatus, IngestRunSummary};
 
@@ -29,6 +31,10 @@ pub const WATCH_QUIET: Duration = Duration::from_secs(30);
 pub const WATCH_MIN_INTERVAL: Duration = Duration::from_secs(120);
 pub const WATCH_MAX_DELAY: Duration = Duration::from_secs(5 * 60);
 pub const RECENT_RUNS: usize = 5;
+const PEER_POLL: Duration = Duration::from_secs(1);
+const PEER_LOCK_WAIT: Duration = Duration::from_secs(60);
+const OTHER_LOCK_WAIT: Duration = Duration::from_secs(2);
+const PEER_LOCK_RETRY: Duration = Duration::from_millis(10);
 
 #[derive(Debug, Clone)]
 pub enum SyncSource {
@@ -75,11 +81,14 @@ pub enum SyncResult {
 }
 
 type ConfigLoader = Box<dyn Fn() -> Result<CollectorConfig, ConfigError> + Send + Sync>;
+type PeerSync = Box<dyn Fn(&Collector) -> PeerSyncReport + Send + Sync>;
 
 pub struct SyncCore {
     collector: Mutex<Arc<Collector>>,
     reload: Option<ConfigLoader>,
     running: AtomicBool,
+    peer_sync: PeerSync,
+    peers_running: AtomicBool,
 }
 
 impl SyncCore {
@@ -88,6 +97,8 @@ impl SyncCore {
             collector: Mutex::new(collector),
             reload: None,
             running: AtomicBool::new(false),
+            peer_sync: Box::new(Collector::sync_peers),
+            peers_running: AtomicBool::new(false),
         }
     }
 
@@ -125,15 +136,59 @@ impl SyncCore {
         if self.running.swap(true, Ordering::AcqRel) {
             return SyncResult::Skipped;
         }
-        let outcome = catch_unwind(AssertUnwindSafe(|| {
-            self.current_collector().ingest_run(trigger)
-        }));
+        let outcome = catch_unwind(AssertUnwindSafe(|| self.ingest(trigger)));
         self.running.store(false, Ordering::Release);
         match outcome {
             Ok(Ok(RunOutcome::Finished(report))) => SyncResult::Finished(report.finished_event()),
             Ok(Ok(RunOutcome::Busy)) => SyncResult::Busy,
             Ok(Err(e)) => SyncResult::Failed(format!("{e:#}")),
             Err(panic) => SyncResult::Failed(format!("collector crashed: {}", panic_text(&*panic))),
+        }
+    }
+
+    /// A peer sync, ours or the daemon's, holds the collector lock for a moment while it
+    /// imports a day. That is not a run whose end could be waited for, so try again.
+    fn ingest(&self, trigger: RunTrigger) -> anyhow::Result<RunOutcome> {
+        let collector = self.current_collector();
+        let started = Instant::now();
+        loop {
+            let wait = if self.peers_running.load(Ordering::Acquire) {
+                PEER_LOCK_WAIT
+            } else {
+                OTHER_LOCK_WAIT
+            };
+            let outcome = collector.ingest_run(trigger)?;
+            if !outcome.is_busy() || started.elapsed() >= wait {
+                return Ok(outcome);
+            }
+            std::thread::sleep(PEER_LOCK_RETRY);
+        }
+    }
+
+    /// Blocks until every configured peer has answered or failed, unless a peer sync is
+    /// already running. Returns whether the views may be out of date.
+    pub fn sync_peers(&self) -> bool {
+        if self.peers_running.swap(true, Ordering::AcqRel) {
+            return false;
+        }
+        let report = catch_unwind(AssertUnwindSafe(|| {
+            (self.peer_sync)(&self.current_collector())
+        }));
+        self.peers_running.store(false, Ordering::Release);
+        match report {
+            Ok(report) => {
+                // The app has no tracing subscriber, so the collector's own log goes nowhere.
+                for t in &report.targets {
+                    if let Some(e) = &t.error {
+                        eprintln!("sync with {} failed: {e}", t.target);
+                    }
+                }
+                report.events_new > 0
+            }
+            Err(panic) => {
+                eprintln!("peer sync crashed: {}", panic_text(&*panic));
+                true
+            }
         }
     }
 
@@ -349,6 +404,16 @@ impl CollectorBridge {
             SyncSource::Unavailable(msg) => (None, Some(msg)),
             SyncSource::Mock => (None, None),
         };
+        CollectorBridge::with_core(core, unavailable, app_state, data, cx)
+    }
+
+    fn with_core(
+        core: Option<Arc<SyncCore>>,
+        unavailable: Option<String>,
+        app_state: Entity<AppState>,
+        data: Arc<dyn DataSource>,
+        cx: &mut Context<Self>,
+    ) -> CollectorBridge {
         app_state.update(cx, |s, cx| {
             s.sync_available = core.is_some();
             s.sync_error = unavailable;
@@ -475,6 +540,34 @@ impl CollectorBridge {
         }
     }
 
+    /// Uses a thread of its own: a dead network drive would block a worker of the background
+    /// executor for good, while quitting the app does not wait for a detached thread.
+    fn sync_peers(core: Arc<SyncCore>, cx: &mut Context<Self>) {
+        let thread = std::thread::Builder::new()
+            .name("peer-sync".to_owned())
+            .spawn(move || core.sync_peers());
+        let thread = match thread {
+            Ok(thread) => thread,
+            Err(e) => {
+                eprintln!("cannot start the peer sync: {e}");
+                return;
+            }
+        };
+        cx.spawn(async move |this, cx| {
+            while !thread.is_finished() {
+                cx.background_executor().timer(PEER_POLL).await;
+            }
+            if thread.join().unwrap_or(true) {
+                this.update(cx, |b, cx| {
+                    b.app_state
+                        .update(cx, |_, cx| cx.emit(AppStateEvent::DataChanged));
+                })
+                .ok();
+            }
+        })
+        .detach();
+    }
+
     fn wait_for_daemon(&mut self, cx: &mut Context<Self>) {
         let data = self.data.clone();
         let busy_at = Timestamp::now();
@@ -586,11 +679,18 @@ async fn execute(
     trigger: RunTrigger,
     cx: &mut AsyncApp,
 ) {
+    let running = core.clone();
     let result = cx
         .background_executor()
-        .spawn(async move { core.run(trigger) })
+        .spawn(async move { running.run(trigger) })
         .await;
-    this.update(cx, |b, cx| b.finish_run(result, cx)).ok();
+    this.update(cx, |b, cx| {
+        b.finish_run(result, cx);
+        if trigger != RunTrigger::Watch {
+            CollectorBridge::sync_peers(core, cx);
+        }
+    })
+    .ok();
 }
 
 async fn run_inline(
@@ -610,7 +710,12 @@ async fn run_inline(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::AtomicUsize;
+    use std::sync::mpsc::{Receiver, Sender, channel};
+
+    use gpui::{AppContext as _, TestAppContext};
     use notify::event::{AccessKind, CreateKind, DataChange, MetadataKind, RemoveKind};
+    use tbt_collector::{CollectorLock, LockAttempt, Registry, SyncTarget};
     use tbt_core::RunId;
     use tbt_store::RunStats;
 
@@ -832,5 +937,291 @@ mod tests {
         assert_eq!(panic_text(&*p), "bang");
         let p: Box<dyn Any + Send> = Box::new(7_u8);
         assert_eq!(panic_text(&*p), "unknown panic");
+    }
+
+    fn core(
+        dir: &tempfile::TempDir,
+        peer_sync: impl Fn(&Collector) -> PeerSyncReport + Send + Sync + 'static,
+    ) -> SyncCore {
+        let config = CollectorConfig::default();
+        let collector = Collector::new(dir.path().to_owned(), Registry::new(vec![]), config);
+        SyncCore {
+            peer_sync: Box::new(peer_sync),
+            ..SyncCore::new(Arc::new(collector))
+        }
+    }
+
+    fn added(events_new: u64) -> PeerSyncReport {
+        PeerSyncReport {
+            events_new,
+            targets: vec![],
+        }
+    }
+
+    fn hold_lock(dir: &tempfile::TempDir) -> CollectorLock {
+        match CollectorLock::try_acquire(dir.path()).unwrap() {
+            LockAttempt::Acquired(lock) => lock,
+            LockAttempt::Busy => panic!("lock should be free"),
+        }
+    }
+
+    /// A peer sync that reports each start and then lasts until it is told its new events.
+    struct SlowPeer {
+        started: Receiver<()>,
+        finish: Sender<u64>,
+    }
+
+    impl SlowPeer {
+        fn new() -> (
+            SlowPeer,
+            impl Fn(&Collector) -> PeerSyncReport + Send + Sync,
+        ) {
+            let (start, started) = channel();
+            let (finish, finished) = channel();
+            let finished = Mutex::new(finished);
+            let active = AtomicUsize::new(0);
+            let sync = move |_: &Collector| {
+                assert_eq!(active.fetch_add(1, Ordering::SeqCst), 0, "syncs overlap");
+                start.send(()).unwrap();
+                let events = finished.lock().unwrap().recv_timeout(secs(30)).unwrap();
+                active.fetch_sub(1, Ordering::SeqCst);
+                added(events)
+            };
+            (SlowPeer { started, finish }, sync)
+        }
+
+        fn wait_for_start(&self) {
+            self.started.recv_timeout(secs(30)).unwrap();
+        }
+
+        fn has_started(&self) -> bool {
+            self.started
+                .recv_timeout(Duration::from_millis(200))
+                .is_ok()
+        }
+    }
+
+    struct Bridge {
+        core: Arc<SyncCore>,
+        bridge: Entity<CollectorBridge>,
+        state: Entity<AppState>,
+        refreshes: Arc<AtomicUsize>,
+        data: Arc<dyn DataSource>,
+    }
+
+    impl Bridge {
+        /// Has completed its startup run.
+        fn start(dir: &tempfile::TempDir, core: SyncCore, cx: &mut TestAppContext) -> Bridge {
+            let core = Arc::new(core);
+            let data: Arc<dyn DataSource> = Arc::new(crate::data::StoreData::from_data_dir(Some(
+                dir.path().to_owned(),
+            )));
+            let state = cx.new(|_| AppState::new("UTC".to_owned()));
+            let refreshes = Arc::new(AtomicUsize::new(0));
+            let count = refreshes.clone();
+            cx.update(|cx| {
+                cx.subscribe(&state, move |_, ev: &AppStateEvent, _| {
+                    if *ev == AppStateEvent::DataChanged {
+                        count.fetch_add(1, Ordering::SeqCst);
+                    }
+                })
+                .detach();
+            });
+            let bridge = cx.new(|cx| {
+                CollectorBridge::with_core(
+                    Some(core.clone()),
+                    None,
+                    state.clone(),
+                    data.clone(),
+                    cx,
+                )
+            });
+            cx.run_until_parked();
+            Bridge {
+                core,
+                bridge,
+                state,
+                refreshes,
+                data,
+            }
+        }
+
+        fn run(&self, trigger: RunTrigger, cx: &mut TestAppContext) {
+            self.bridge.update(cx, |b, cx| b.spawn_run(trigger, cx));
+            cx.run_until_parked();
+            assert!(!self.state.read_with(cx, |s, _| s.syncing));
+        }
+
+        fn runs(&self) -> usize {
+            self.data.ingest_runs(10).unwrap().len()
+        }
+
+        fn refreshes(&self) -> usize {
+            self.refreshes.load(Ordering::SeqCst)
+        }
+
+        fn wait_for_peers(&self, cx: &mut TestAppContext) {
+            let started = Instant::now();
+            while self.core.peers_running.load(Ordering::Acquire) {
+                assert!(started.elapsed() < secs(30), "peer sync does not end");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            // The thread itself ends right after that.
+            std::thread::sleep(Duration::from_millis(100));
+            cx.executor().advance_clock(PEER_POLL);
+            cx.run_until_parked();
+        }
+    }
+
+    #[gpui::test]
+    fn slow_peer_does_not_block_the_next_run(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (peer, sync) = SlowPeer::new();
+        let b = Bridge::start(&dir, core(&dir, sync), cx);
+        peer.wait_for_start();
+        assert!(!b.state.read_with(cx, |s, _| s.syncing));
+        assert_eq!(b.runs(), 1);
+
+        b.run(RunTrigger::Manual, cx);
+        assert_eq!(b.runs(), 2);
+        assert!(!peer.has_started(), "a second sync runs next to the first");
+
+        peer.finish.send(0).unwrap();
+        b.wait_for_peers(cx);
+        b.run(RunTrigger::Manual, cx);
+        peer.wait_for_start();
+        peer.finish.send(0).unwrap();
+        b.wait_for_peers(cx);
+    }
+
+    #[gpui::test]
+    fn new_peer_events_refresh_the_views(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (peer, sync) = SlowPeer::new();
+        let b = Bridge::start(&dir, core(&dir, sync), cx);
+        peer.wait_for_start();
+        let shown = b.state.read_with(cx, |s, _| s.last_sync.clone());
+        assert!(shown.is_some());
+        assert_eq!(b.refreshes(), 1);
+
+        peer.finish.send(3).unwrap();
+        b.wait_for_peers(cx);
+        assert_eq!(b.refreshes(), 2);
+        assert_eq!(b.state.read_with(cx, |s, _| s.last_sync.clone()), shown);
+
+        b.run(RunTrigger::Manual, cx);
+        assert_eq!(b.refreshes(), 3);
+        peer.finish.send(0).unwrap();
+        b.wait_for_peers(cx);
+        assert_eq!(b.refreshes(), 3);
+    }
+
+    #[gpui::test]
+    fn watch_runs_do_not_sync_peers(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (peer, sync) = SlowPeer::new();
+        let b = Bridge::start(&dir, core(&dir, sync), cx);
+        peer.wait_for_start();
+        peer.finish.send(0).unwrap();
+        b.wait_for_peers(cx);
+
+        b.run(RunTrigger::Watch, cx);
+        assert_eq!(b.runs(), 2);
+        assert!(!peer.has_started());
+    }
+
+    #[gpui::test]
+    fn busy_runs_sync_peers(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let _daemon = hold_lock(&dir);
+        let (peer, sync) = SlowPeer::new();
+        let b = Bridge::start(&dir, core(&dir, sync), cx);
+        assert!(b.state.read_with(cx, |s, _| s.daemon_busy));
+        peer.wait_for_start();
+        peer.finish.send(0).unwrap();
+        b.wait_for_peers(cx);
+    }
+
+    #[test]
+    fn peer_syncs_never_overlap() {
+        let dir = tempfile::tempdir().unwrap();
+        let (peer, sync) = SlowPeer::new();
+        let core = core(&dir, sync);
+        std::thread::scope(|s| {
+            let first = s.spawn(|| core.sync_peers());
+            peer.wait_for_start();
+            assert!(!core.sync_peers());
+            peer.finish.send(1).unwrap();
+            assert!(first.join().unwrap());
+        });
+        assert!(!peer.has_started());
+    }
+
+    #[test]
+    fn crashed_peer_sync_does_not_stop_later_ones() {
+        let dir = tempfile::tempdir().unwrap();
+        let calls = AtomicUsize::new(0);
+        let core = core(&dir, move |_| match calls.fetch_add(1, Ordering::SeqCst) {
+            0 => panic!("boom"),
+            n => added(n as u64),
+        });
+        assert!(core.sync_peers(), "events may have been added before");
+        assert!(!core.peers_running.load(Ordering::Acquire));
+        assert!(core.sync_peers());
+    }
+
+    #[test]
+    fn run_waits_for_the_import_of_our_own_peer_sync() {
+        let dir = tempfile::tempdir().unwrap();
+        let (locked, wait_locked) = channel();
+        let core = core(&dir, move |c| {
+            let lock = CollectorLock::try_acquire(c.data_dir()).unwrap();
+            assert!(!lock.is_busy());
+            locked.send(()).unwrap();
+            std::thread::sleep(Duration::from_millis(200));
+            drop(lock);
+            added(0)
+        });
+        std::thread::scope(|s| {
+            s.spawn(|| core.sync_peers());
+            wait_locked.recv_timeout(secs(30)).unwrap();
+            let result = core.run(RunTrigger::Manual);
+            assert!(matches!(result, SyncResult::Finished(_)), "{result:?}");
+        });
+        let _daemon = hold_lock(&dir);
+        assert_eq!(core.run(RunTrigger::Manual), SyncResult::Busy);
+    }
+
+    #[test]
+    fn run_waits_for_a_short_import_of_the_daemon() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(&dir, |_| added(0));
+        let import = hold_lock(&dir);
+        std::thread::scope(|s| {
+            s.spawn(move || {
+                std::thread::sleep(Duration::from_millis(200));
+                drop(import);
+            });
+            let result = core.run(RunTrigger::Manual);
+            assert!(matches!(result, SyncResult::Finished(_)), "{result:?}");
+        });
+    }
+
+    #[test]
+    fn peer_sync_uses_the_saved_config() {
+        let dir = tempfile::tempdir().unwrap();
+        let (seen, targets) = channel();
+        let edited = CollectorConfig {
+            sync: vec![SyncTarget::Folder("/shared".into())],
+            ..CollectorConfig::default()
+        };
+        let config = edited.clone();
+        let core = core(&dir, move |c| {
+            seen.send(c.config().sync.clone()).unwrap();
+            added(0)
+        })
+        .reloading_config(move || Ok(config.clone()));
+        core.sync_peers();
+        assert_eq!(targets.try_recv().unwrap(), edited.sync);
     }
 }

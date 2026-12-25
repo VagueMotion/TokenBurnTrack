@@ -1020,7 +1020,7 @@ impl SettingsPage {
         ui::card(about::APP_NAME, cx)
             .child(ui::muted_text(
                 "Tracks the token usage and cost of AI coding agents from their local logs. \
-                 Everything stays on this machine.",
+                 Everything stays on this machine unless you turn on sync between PCs.",
                 cx,
             ))
             .child(
