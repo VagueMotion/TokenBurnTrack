@@ -143,7 +143,10 @@ Only one of the two PCs needs the table: one connection syncs both directions.
 4. Check that `ssh -o BatchMode=yes me@laptop tbt-daemon --version` prints a version. If the
    command is not found, set `remote_command` to the path of `tbt-daemon` on the other PC:
    SSH commands often run without `~/.local/bin` in `PATH`.
-5. Add the table and run `tbt-daemon sync`.
+5. If the other PC keeps its data in a directory set with `TBT_DATA_DIR` or `XDG_DATA_HOME`,
+   set `data_dir` in its `config.toml` instead. SSH commands often do not see variables from
+   your shell profile, and would then sync a new, empty database without an error.
+6. Add the table and run `tbt-daemon sync`.
 
 ### Over a shared folder
 

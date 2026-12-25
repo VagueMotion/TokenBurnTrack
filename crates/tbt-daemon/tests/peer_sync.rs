@@ -296,7 +296,7 @@ fn serve_prints_only_the_protocol_and_ignores_the_daemon_lock() {
 
     assert!(!out.status.success(), "the peer hung up early");
     let stdout = text(&out.stdout);
-    let lines: Vec<&str> = stdout.lines().collect();
+    let lines: Vec<&str> = stdout.trim_start().lines().collect();
     assert_eq!(lines.len(), 2, "{stdout}");
     assert!(lines[0].starts_with(r#"{"hello":"#) && lines[1].starts_with(r#"{"manifest":"#));
     assert!(text(&out.stderr).contains("the connection closed early"));

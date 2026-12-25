@@ -247,13 +247,26 @@ fn write_json(dir: &Path, name: &str, value: &impl Serialize) -> io::Result<()> 
         let mut out = BufWriter::new(OpenOptions::new().write(true).create_new(true).open(&tmp)?);
         serde_json::to_writer(&mut out, value)?;
         out.flush()?;
-        out.get_ref().sync_all()?;
+        flush_to_disk(out.get_ref())?;
         drop(out);
         fs::rename(&tmp, dir.join(name))
     };
     write().inspect_err(|_| {
         let _ = fs::remove_file(&tmp);
     })
+}
+
+/// Some network shares cannot do this. The content hash still exposes a damaged file.
+fn flush_to_disk(file: &File) -> io::Result<()> {
+    // What F_FULLFSYNC returns there on macOS: EINVAL, ENOTTY, ENOTSUP and EOPNOTSUPP.
+    let unsupported = |e: &io::Error| {
+        e.kind() == io::ErrorKind::Unsupported
+            || (cfg!(target_os = "macos") && matches!(e.raw_os_error(), Some(22 | 25 | 45 | 102)))
+    };
+    match file.sync_all() {
+        Err(e) if !unsupported(&e) => Err(e),
+        _ => Ok(()),
+    }
 }
 
 fn remove(path: &Path) -> anyhow::Result<()> {

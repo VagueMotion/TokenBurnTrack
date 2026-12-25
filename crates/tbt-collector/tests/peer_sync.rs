@@ -327,6 +327,8 @@ fn serves_a_client() {
 
     let response: Vec<Value> = String::from_utf8(response)
         .unwrap()
+        .strip_prefix('\n')
+        .unwrap()
         .lines()
         .map(|l| serde_json::from_str(l).unwrap())
         .collect();

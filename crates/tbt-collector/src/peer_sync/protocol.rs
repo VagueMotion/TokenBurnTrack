@@ -141,6 +141,8 @@ pub(super) fn run_server<'a, R: Read, W: Write>(
     writer: W,
 ) -> anyhow::Result<u64> {
     let mut conn = Connection::new(reader, writer);
+    // Ends what a login shell may have printed without a line break.
+    conn.writer.write_all(b"\n")?;
     let result = local().and_then(|local| server(&local, &mut conn));
     if let Err(e) = &result {
         report(&mut conn, e);

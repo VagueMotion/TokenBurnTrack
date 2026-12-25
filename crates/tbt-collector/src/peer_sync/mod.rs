@@ -528,7 +528,7 @@ mod tests {
     fn a_login_banner_is_skipped() {
         let a = Pc::new("a", &DAYS);
         let b = Pc::empty();
-        let banner = "Welcome to b\n\n{\"motd\": 1}\n42\n";
+        let banner = "Welcome to b\n\n{\"motd\": 1}\n42\n\u{1b}]0;no line break\u{7}";
         let (client, server) = sync_over_pipes(&a, &b, banner, u64::MAX);
         assert_eq!((client.unwrap(), server.unwrap()), (0, 3));
 
@@ -629,7 +629,7 @@ mod tests {
             .serve_sync(request.as_bytes(), &mut out)
             .unwrap_err();
         let out = String::from_utf8(out).unwrap();
-        assert!(out.starts_with("{\"hello\":"), "{out}");
+        assert!(out.starts_with("\n{\"hello\":"), "{out}");
         assert!(out.contains("incompatible versions"), "{out}");
     }
 
