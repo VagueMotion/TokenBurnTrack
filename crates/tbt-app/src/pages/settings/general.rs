@@ -125,6 +125,7 @@ mod tests {
             data_dir: Some(PathBuf::from("/data/tbt")),
             raw_json_retention_days: Some(7),
             generic_jsonl: Vec::new(),
+            sync: Vec::new(),
             check_for_updates: false,
             collect_while_closed: false,
             minimize_to_tray: true,
@@ -187,12 +188,14 @@ mod tests {
     }
 
     #[test]
-    fn apply_keeps_generic_entries_and_round_trips_file() {
+    fn apply_keeps_other_tables_and_round_trips_file() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("cfg/config.toml");
-        let mut cfg =
-            CollectorConfig::parse("[[generic_jsonl]]\nid = \"mytool\"\ntimestamp = \"$.ts\"\n")
-                .unwrap();
+        let mut cfg = CollectorConfig::parse(
+            "[[generic_jsonl]]\nid = \"mytool\"\ntimestamp = \"$.ts\"\n\n\
+             [[sync]]\nssh = \"me@laptop\"\n",
+        )
+        .unwrap();
         let form = GeneralForm {
             privacy: PrivacyLevel::Off,
             sync_interval: "30".into(),
@@ -207,6 +210,7 @@ mod tests {
         let back = CollectorConfig::load(&path).unwrap();
         assert_eq!(back, cfg);
         assert_eq!(back.generic_jsonl.len(), 1);
+        assert_eq!(back.sync.len(), 1);
         assert_eq!(back.privacy, PrivacyLevel::Off);
         assert_eq!(back.sync_interval_minutes, 30);
         assert_eq!(back.raw_json_retention_days, Some(90));

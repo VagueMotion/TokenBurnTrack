@@ -1,9 +1,11 @@
 use std::fs::{File, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 pub const LOCK_FILE: &str = "collector.lock";
 pub const DAEMON_LOCK_FILE: &str = "daemon.lock";
+const RETRY_INTERVAL: Duration = Duration::from_millis(50);
 
 pub fn lock_path(data_dir: &Path) -> PathBuf {
     data_dir.join(LOCK_FILE)
@@ -30,6 +32,18 @@ impl LockAttempt {
 impl CollectorLock {
     pub fn try_acquire(data_dir: &Path) -> std::io::Result<LockAttempt> {
         Self::try_acquire_file(data_dir, LOCK_FILE)
+    }
+
+    /// Retries while another run holds the lock.
+    pub fn acquire_within(data_dir: &Path, timeout: Duration) -> std::io::Result<LockAttempt> {
+        let deadline = Instant::now() + timeout;
+        loop {
+            let attempt = Self::try_acquire(data_dir)?;
+            if !attempt.is_busy() || Instant::now() >= deadline {
+                return Ok(attempt);
+            }
+            std::thread::sleep(RETRY_INTERVAL);
+        }
     }
 
     pub fn try_acquire_daemon(data_dir: &Path) -> std::io::Result<LockAttempt> {
@@ -84,6 +98,21 @@ mod tests {
         assert!(CollectorLock::try_acquire(&data).unwrap().is_busy());
         drop(lock);
         assert!(!CollectorLock::try_acquire(&data).unwrap().is_busy());
+    }
+
+    #[test]
+    fn waiting_attempt_gets_the_lock_once_it_is_released() {
+        let dir = tempfile::tempdir().unwrap();
+        let LockAttempt::Acquired(lock) = CollectorLock::try_acquire(dir.path()).unwrap() else {
+            panic!("first attempt should acquire");
+        };
+        let wait = |ms| CollectorLock::acquire_within(dir.path(), Duration::from_millis(ms));
+        assert!(wait(10).unwrap().is_busy());
+        std::thread::scope(|s| {
+            let waiting = s.spawn(|| wait(10_000).unwrap());
+            drop(lock);
+            assert!(!waiting.join().unwrap().is_busy());
+        });
     }
 
     #[test]

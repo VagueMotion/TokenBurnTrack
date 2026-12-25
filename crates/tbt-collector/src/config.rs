@@ -1,3 +1,4 @@
+use std::fmt;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -20,6 +21,110 @@ pub struct CollectorConfig {
     pub minimize_to_tray: bool,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub generic_jsonl: Vec<toml::Value>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub sync: Vec<SyncTarget>,
+}
+
+/// One `[[sync]]` table: where to exchange usage with another PC.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "SyncTable", into = "SyncTable")]
+pub enum SyncTarget {
+    Ssh {
+        host: String,
+        remote_command: Option<String>,
+    },
+    /// As written in the config; see [`SyncTarget::folder_path`].
+    Folder(PathBuf),
+}
+
+impl SyncTarget {
+    /// The shared folder with `~` expanded, or `None` for an SSH target.
+    pub fn folder_path(&self) -> Option<PathBuf> {
+        let SyncTarget::Folder(path) = self else {
+            return None;
+        };
+        Some(match (after_home(path), std::env::home_dir()) {
+            (Some(rest), Some(home)) => home.join(rest),
+            _ => path.clone(),
+        })
+    }
+}
+
+impl fmt::Display for SyncTarget {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            SyncTarget::Ssh { host, .. } => write!(f, "ssh {host}"),
+            SyncTarget::Folder(path) => write!(f, "folder {}", path.display()),
+        }
+    }
+}
+
+/// The rest of a path that starts with `~/`.
+fn after_home(path: &Path) -> Option<&str> {
+    let rest = path.to_str()?.strip_prefix('~')?;
+    if rest.is_empty() {
+        return Some(rest);
+    }
+    rest.strip_prefix(['/', '\\'])
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SyncTable {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    ssh: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    remote_command: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    folder: Option<PathBuf>,
+}
+
+impl TryFrom<SyncTable> for SyncTarget {
+    type Error = &'static str;
+
+    fn try_from(table: SyncTable) -> Result<SyncTarget, Self::Error> {
+        match (table.ssh, table.folder) {
+            (Some(host), None) => {
+                if host.is_empty() || host.starts_with('-') {
+                    return Err("`ssh` in [[sync]] must be a host such as \"me@laptop\"");
+                }
+                if table.remote_command.as_ref().is_some_and(|c| c.is_empty()) {
+                    return Err("`remote_command` in [[sync]] must not be empty");
+                }
+                Ok(SyncTarget::Ssh {
+                    host,
+                    remote_command: table.remote_command,
+                })
+            }
+            (None, Some(folder)) => {
+                if table.remote_command.is_some() {
+                    return Err("`remote_command` in [[sync]] only works with `ssh`");
+                }
+                if !folder.is_absolute() && after_home(&folder).is_none() {
+                    return Err("`folder` in [[sync]] must be an absolute path or start with ~/");
+                }
+                Ok(SyncTarget::Folder(folder))
+            }
+            _ => Err("each [[sync]] table needs exactly one of `ssh` or `folder`"),
+        }
+    }
+}
+
+impl From<SyncTarget> for SyncTable {
+    fn from(target: SyncTarget) -> SyncTable {
+        let (ssh, remote_command, folder) = match target {
+            SyncTarget::Ssh {
+                host,
+                remote_command,
+            } => (Some(host), remote_command, None),
+            SyncTarget::Folder(path) => (None, None, Some(path)),
+        };
+        SyncTable {
+            ssh,
+            remote_command,
+            folder,
+        }
+    }
 }
 
 impl Default for CollectorConfig {
@@ -30,6 +135,7 @@ impl Default for CollectorConfig {
             data_dir: None,
             raw_json_retention_days: None,
             generic_jsonl: Vec::new(),
+            sync: Vec::new(),
             check_for_updates: true,
             collect_while_closed: false,
             minimize_to_tray: false,
@@ -175,6 +281,13 @@ glob = "*.jsonl"
             data_dir: Some(dir.path().join("data")),
             raw_json_retention_days: Some(7),
             generic_jsonl: vec![toml::Value::Table(generic)],
+            sync: vec![
+                SyncTarget::Ssh {
+                    host: "me@laptop".into(),
+                    remote_command: Some("~/.local/bin/tbt-daemon".into()),
+                },
+                SyncTarget::Folder("~/Sync/tokenburntrack".into()),
+            ],
             check_for_updates: false,
             collect_while_closed: true,
             minimize_to_tray: true,
@@ -185,11 +298,48 @@ glob = "*.jsonl"
 
         CollectorConfig::default().save(&path).unwrap();
         let text = std::fs::read_to_string(&path).unwrap();
-        assert!(!text.contains("generic_jsonl") && !text.contains("data_dir"));
+        assert!(
+            ["generic_jsonl", "data_dir", "[[sync]]"]
+                .iter()
+                .all(|k| !text.contains(k))
+        );
         assert_eq!(
             CollectorConfig::load(&path).unwrap(),
             CollectorConfig::default()
         );
+    }
+
+    #[test]
+    fn sync_tables_name_one_target() {
+        let cfg = CollectorConfig::parse(
+            "[[sync]]\nssh = \"laptop\"\n[[sync]]\nfolder = \"~/Sync/tbt\"\n",
+        )
+        .unwrap();
+        let names: Vec<String> = cfg.sync.iter().map(ToString::to_string).collect();
+        assert_eq!(names, ["ssh laptop", "folder ~/Sync/tbt"]);
+        assert_eq!(cfg.sync[0].folder_path(), None);
+        assert_eq!(
+            cfg.sync[1].folder_path(),
+            Some(std::env::home_dir().unwrap().join("Sync/tbt"))
+        );
+
+        for (table, message) in [
+            ("", "exactly one of `ssh` or `folder`"),
+            ("ssh = \"a\"\nfolder = \"~/b\"", "exactly one of"),
+            ("ssh = \"\"", "must be a host"),
+            ("ssh = \"-oProxyCommand=x\"", "must be a host"),
+            ("ssh = \"a\"\nremote_command = \"\"", "must not be empty"),
+            (
+                "folder = \"~/b\"\nremote_command = \"x\"",
+                "only works with `ssh`",
+            ),
+            ("folder = \"Sync\"", "absolute path"),
+            ("folder = \"~other/Sync\"", "absolute path"),
+            ("host = \"a\"", "unknown field `host`"),
+        ] {
+            let err = CollectorConfig::parse(&format!("[[sync]]\n{table}\n")).unwrap_err();
+            assert!(err.to_string().contains(message), "{table}: {err}");
+        }
     }
 
     #[test]

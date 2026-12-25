@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io::Write;
+use std::path::Path;
 
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
@@ -38,6 +39,15 @@ pub struct DayBundle {
     pub sessions: Vec<SessionUpsert>,
     pub events: Vec<UsageEvent>,
     pub messages: BTreeMap<HarnessId, Vec<MessageRecord>>,
+}
+
+/// Identifies this machine to its peers without revealing the operating system's id.
+pub fn machine_id(os_id: &str, data_dir: &Path) -> String {
+    let mut hasher = blake3::Hasher::new();
+    hasher.update(os_id.as_bytes());
+    hasher.update(&[0]);
+    hasher.update(data_dir.as_os_str().as_encoded_bytes());
+    hasher.finalize().to_hex()[..32].to_owned()
 }
 
 pub(crate) fn day_manifest(

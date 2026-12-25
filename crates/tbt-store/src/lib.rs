@@ -10,4 +10,4 @@ mod sync;
 mod worktree;
 
 pub use api::*;
-pub use sync::DayBundle;
+pub use sync::{DayBundle, machine_id};
