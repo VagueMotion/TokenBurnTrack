@@ -36,6 +36,7 @@ Frozen at the end of Wave 0. Changes go through the orchestrator.
   multiplier. OpenAI's 30-minute and 12-hour cache-write prices use the `cache_write_5m` and
   `cache_write_1h` slots.
 - **Dedup keys** come only from provider/harness IDs, never from session ID or file path.
+  The one addition is the machine id prefix of imported Goose events, see Peer sync.
 - **Cursors** never contain message text: they are stored in the DB at every privacy level.
 
 ## JSONL cursor

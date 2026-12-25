@@ -551,6 +551,25 @@ mod tests {
     }
 
     #[test]
+    fn server_sends_no_day_before_it_has_read_everything() {
+        let pc = Pc::new("a", &DAYS);
+        let request = format!(
+            "{}\n{}\n",
+            hello(&peer_id()),
+            json!({"want": {"days": DAYS}})
+        );
+        let mut out = Vec::new();
+        let error = pc
+            .collector
+            .serve_sync(request.as_bytes(), &mut out)
+            .unwrap_err();
+        assert!(error.to_string().contains("closed early"), "{error}");
+        let out = String::from_utf8(out).unwrap();
+        assert!(out.contains("\"manifest\""), "{out}");
+        assert!(!out.contains("\"bundle\""), "{out}");
+    }
+
+    #[test]
     fn equal_machine_ids_are_an_error_on_both_sides() {
         let a = Pc::new("a", &DAYS);
         let clone = Pc {

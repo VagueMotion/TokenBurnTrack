@@ -169,8 +169,8 @@ PC's old directory in the folder once to have its files written again.
 
 ### What is sent
 
-- Each API call: time, harness, provider, model, token counts and the cost the harness
-  reported.
+- Each API call: its ID, time, harness, provider, model, project path, token counts and the
+  cost the harness reported.
 - Sessions: IDs, title, project path, git branch, harness version, start and end. Titles are
   left out with `privacy = "off"`.
 - Messages, as far as the sender's `privacy` setting allows. The receiver then applies its
@@ -189,8 +189,8 @@ or more PCs, connect each pair over SSH or let all of them use one folder.
   `flatpak override --user --filesystem=~/Sync/tokenburntrack io.VagueMotion.TokenBurnTrack`.
 - **Renamed PC:** folder sync stops with an error, because the PC looks like a clone. Delete
   the `machine.json` named in the error once.
-- **Cloned system:** two PCs with the same system machine ID cannot sync; give one a new ID.
-  In a shared folder, clones that also have the same name are not detected.
+- **Cloned system:** two PCs with the same system machine ID and the same data directory path
+  cannot sync; give one a new machine ID. In a shared folder, clones that also have the same name are not detected.
 - **Reinstalled system or moved data directory:** the PC counts as a new one, and its Goose
   usage is counted twice on PCs that already have it. In a shared folder, delete the
   directory of the old ID.

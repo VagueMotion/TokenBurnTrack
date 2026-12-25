@@ -224,7 +224,8 @@ tbt-daemon --once --trigger manual   # record the run as manual
 tbt-daemon sync                      # sync with the PCs in [[sync]] now; fails if one does
 ```
 
-A run that finds the collector lock taken (the app is ingesting) prints a message and
+A run that finds the collector lock taken (the app is ingesting or
+importing from another PC) prints a message and
 exits 0. A long-running `tbt-daemon` that finds another one already running for the
 same data directory (`daemon.lock` taken) exits 0 too. The app and a long-running
 `tbt-daemon` re-read `config.toml` before each run, so saved settings apply on the next

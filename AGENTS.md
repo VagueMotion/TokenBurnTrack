@@ -73,6 +73,7 @@ prices, cursors or sessions. The most important rules:
 - **`input_tokens`** is uncached input only. `reasoning_tokens` is a subset of
   `output_tokens` and is never billed again.
 - **Dedup keys** come only from provider or harness IDs, never from session IDs or file paths.
+  Goose events imported by peer sync also get the sending machine's ID as a prefix.
 - **Cursors** never contain message text.
 - Ingest is incremental and idempotent: re-running must never count anything twice.
 

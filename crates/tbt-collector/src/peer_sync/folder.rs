@@ -256,7 +256,7 @@ fn write_json(dir: &Path, name: &str, value: &impl Serialize) -> io::Result<()> 
     })
 }
 
-/// Some network shares cannot do this. The content hash still exposes a damaged file.
+/// Some network shares cannot do this. A file cut short there is reported by its reader.
 fn flush_to_disk(file: &File) -> io::Result<()> {
     // What F_FULLFSYNC returns there on macOS: EINVAL, ENOTTY, ENOTSUP and EOPNOTSUPP.
     let unsupported = |e: &io::Error| {
