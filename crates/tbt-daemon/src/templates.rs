@@ -9,6 +9,18 @@ pub const ICON_SVG: &str =
 
 const SERVICE_EXEC: &str = "ExecStart=%h/.local/bin/tbt-daemon --once";
 const SERVICE_RW: &str = "ReadWritePaths=%h/.local/share/tokenburntrack";
+const SERVICE_TIMEOUT: &str = "TimeoutStartSec=30min";
+/// What gives a user service its own network or user namespace. In a user namespace files of
+/// root look foreign, and OpenSSH refuses to read its own configuration.
+const SERVICE_BLOCKS_SSH: [&str; 7] = [
+    "ProtectSystem",
+    "ReadWritePaths",
+    "PrivateTmp",
+    "PrivateDevices",
+    "PrivateNetwork",
+    "ProtectKernelTunables",
+    "ProtectControlGroups",
+];
 const PLIST_BIN: &str = "@BIN@";
 const PLIST_LOG_DIR: &str = "@LOG_DIR@";
 const PLIST_ONCE: &str = "        <string>--once</string>\n";
@@ -28,18 +40,44 @@ fn once_args(args: &[String]) -> impl Iterator<Item = &str> {
     std::iter::once("--once").chain(args.iter().map(String::as_str))
 }
 
-pub fn systemd_service(bin: &str, args: &[String], data_dir: &str) -> String {
+/// The sandbox is only relaxed as far as syncing with `folders` and `ssh_targets` needs.
+pub fn systemd_service(
+    bin: &str,
+    args: &[String],
+    data_dir: &str,
+    folders: &[&str],
+    ssh_targets: usize,
+) -> String {
     let exec = std::iter::once(bin)
         .chain(once_args(args))
         .map(|w| systemd_word(w, true))
         .collect::<Vec<_>>()
         .join(" ");
     let text = fill(SERVICE, SERVICE_EXEC, &format!("ExecStart={exec}"));
-    fill(
-        &text,
-        SERVICE_RW,
-        &format!("ReadWritePaths={}", systemd_word(data_dir, false)),
-    )
+    let mut writable = format!("ReadWritePaths={}", systemd_word(data_dir, false));
+    for folder in folders {
+        // The dash lets the service start while the disk or share is absent.
+        let word = systemd_word(&format!("-{folder}"), false);
+        writable.push_str(&format!("\nReadWritePaths={word}"));
+    }
+    let text = fill(&text, SERVICE_RW, &writable);
+    if ssh_targets == 0 {
+        return text;
+    }
+    // One SSH sync takes up to 10 minutes, and may wait for the collector lock after that.
+    let timeout = format!("TimeoutStartSec={}min", 30 + 15 * ssh_targets);
+    let text = fill(&text, SERVICE_TIMEOUT, &timeout);
+    SERVICE_BLOCKS_SSH
+        .iter()
+        .fold(text, |text, option| without_option(&text, option))
+}
+
+fn without_option(unit: &str, option: &str) -> String {
+    let (removed, kept): (Vec<&str>, Vec<&str>) = unit
+        .split_inclusive('\n')
+        .partition(|l| l.strip_prefix(option).is_some_and(|l| l.starts_with('=')));
+    assert!(!removed.is_empty(), "template lacks the option {option:?}");
+    kept.concat()
 }
 
 pub fn launchd_plist(bin: &str, args: &[String], log_dir: &str) -> String {
@@ -234,6 +272,8 @@ mod tests {
             "/home/u/.local/bin/tbt-daemon",
             &[],
             "/home/u/.local/share/tokenburntrack",
+            &[],
+            0,
         );
         assert!(unit.contains("\nExecStart=/home/u/.local/bin/tbt-daemon --once\n"));
         assert!(unit.contains("\nReadWritePaths=/home/u/.local/share/tokenburntrack\n"));
@@ -247,6 +287,8 @@ mod tests {
             "/opt/my apps/tbt-daemon",
             &args(&["--config", "/c/100%/$x.toml"]),
             "/data/my \"dir\"",
+            &[],
+            0,
         );
         assert!(
             unit.contains(
@@ -258,6 +300,59 @@ mod tests {
             unit.contains("\nReadWritePaths=\"/data/my \\\"dir\\\"\"\n"),
             "{unit}"
         );
+    }
+
+    #[test]
+    fn service_without_sync_only_fills_in_the_paths() {
+        let unit = systemd_service(
+            "%h/.local/bin/tbt-daemon",
+            &[],
+            "%h/.local/share/tokenburntrack",
+            &[],
+            0,
+        );
+        assert_eq!(unit.replace("%%h", "%h"), SERVICE);
+    }
+
+    #[test]
+    fn service_may_write_to_sync_folders() {
+        let unit = |folders: &[&str]| systemd_service("/bin/d", &[], "/data", folders, 0);
+        assert_eq!(
+            unit(&["/mnt/nas/tbt", "/run/media/u/my 100% disk"]),
+            unit(&[]).replace(
+                "\nReadWritePaths=/data\n",
+                "\nReadWritePaths=/data\nReadWritePaths=-/mnt/nas/tbt\nReadWritePaths=\"-/run/media/u/my 100%% disk\"\n"
+            )
+        );
+        assert!(unit(&[]).contains("\nReadWritePaths=/data\n"));
+    }
+
+    #[test]
+    fn service_leaves_the_namespaces_for_ssh() {
+        for (folders, targets, timeout) in [(&[][..], 1, "45min"), (&["/mnt/nas"][..], 2, "60min")]
+        {
+            let unit = systemd_service("/bin/d", &[], "/data", folders, targets);
+            let service = unit.split_once("[Service]\n").unwrap().1;
+            assert_eq!(
+                service,
+                format!(
+                    "Type=oneshot
+ExecStart=/bin/d --once
+Nice=10
+IOSchedulingClass=idle
+TimeoutStartSec={timeout}
+
+NoNewPrivileges=true
+RestrictSUIDSGID=true
+RestrictRealtime=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+SystemCallArchitectures=native
+UMask=0077
+"
+                )
+            );
+        }
     }
 
     #[test]

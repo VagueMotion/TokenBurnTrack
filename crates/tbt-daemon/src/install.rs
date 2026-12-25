@@ -3,6 +3,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, bail};
+use tbt_collector::SyncTarget;
 
 use crate::templates;
 
@@ -105,6 +106,8 @@ pub struct InstallOptions {
     pub app: Option<PathBuf>,
     pub data_dir: PathBuf,
     pub daemon_args: Vec<String>,
+    /// The targets the scheduled daemon syncs with.
+    pub sync: Vec<SyncTarget>,
     pub enable: bool,
 }
 
@@ -204,11 +207,22 @@ pub fn install_plan(t: &Target, o: &InstallOptions) -> anyhow::Result<Vec<Action
     match t.platform {
         Platform::Systemd => {
             let unit_dir = t.systemd_dir();
+            let folders: Vec<PathBuf> = o.sync.iter().filter_map(SyncTarget::folder_path).collect();
+            let folders = folders
+                .iter()
+                .map(|f| utf8(f))
+                .collect::<anyhow::Result<Vec<_>>>()?;
             plan.push(Action::CreateDir(o.data_dir.clone()));
             plan.push(Action::CreateDir(unit_dir.clone()));
             plan.push(Action::write(
                 unit_dir.join(SERVICE_FILE),
-                templates::systemd_service(bin, &o.daemon_args, utf8(&o.data_dir)?),
+                templates::systemd_service(
+                    bin,
+                    &o.daemon_args,
+                    utf8(&o.data_dir)?,
+                    &folders,
+                    o.sync.len() - folders.len(),
+                ),
             ));
             plan.push(Action::write(unit_dir.join(TIMER_FILE), templates::TIMER));
             if let Some(app) = &o.app {
@@ -417,6 +431,7 @@ mod tests {
                 app: app.then(|| self.path("bin/tbt-app")),
                 data_dir: self.path("home/.local/share/tokenburntrack"),
                 daemon_args: Vec::new(),
+                sync: Vec::new(),
                 enable,
             }
         }
@@ -524,6 +539,41 @@ mod tests {
             service.contains(" --once --config /etc/tbt.toml\n"),
             "{service}"
         );
+    }
+
+    #[test]
+    fn systemd_unit_depends_on_the_sync_targets() {
+        let sb = Sandbox::new();
+        let t = sb.target(Platform::Systemd);
+        let unit = |sync: Vec<SyncTarget>| {
+            let mut o = sb.options(false, false);
+            o.sync = sync;
+            apply(
+                &install_plan(&t, &o).unwrap(),
+                false,
+                &mut FakeRunner::default(),
+            );
+            sb.read("home/.config/systemd/user/tbt-daemon.service")
+        };
+        let folder = || SyncTarget::Folder("~/Sync/tbt".into());
+        let ssh = || SyncTarget::Ssh {
+            host: "me@laptop".into(),
+            remote_command: None,
+        };
+
+        let plain = unit(Vec::new());
+        assert_eq!(plain.matches("ReadWritePaths=").count(), 1);
+        assert!(plain.contains("\nPrivateNetwork=true\n"));
+
+        let with_folder = unit(vec![folder()]);
+        let path = std::env::home_dir().unwrap().join("Sync/tbt");
+        assert!(with_folder.contains(&format!("ReadWritePaths=-{}\n", path.display())));
+        assert!(with_folder.contains("\nPrivateNetwork=true\n"));
+
+        for unit in [unit(vec![ssh()]), unit(vec![folder(), ssh()])] {
+            assert!(!unit.contains("ReadWritePaths=") && !unit.contains("PrivateNetwork="));
+            assert!(unit.contains("\nTimeoutStartSec=45min\n"), "{unit}");
+        }
     }
 
     #[test]

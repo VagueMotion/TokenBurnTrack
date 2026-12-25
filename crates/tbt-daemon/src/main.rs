@@ -1,11 +1,16 @@
+use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::sync::Arc;
+use std::thread::JoinHandle;
 
 use anyhow::{Context, bail};
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use tbt_collector::{
-    Collector, CollectorConfig, CollectorLock, LockAttempt, RunOutcome, RunTrigger, scheduler,
+    Collector, CollectorConfig, CollectorLock, LockAttempt, RunOutcome, RunTrigger,
+    default_config_path, scheduler,
 };
+use tracing_appender::non_blocking::WorkerGuard;
 use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::util::SubscriberInitExt;
 use tracing_subscriber::{EnvFilter, Layer};
@@ -60,6 +65,8 @@ enum Command {
     Install(InstallArgs),
     #[command(about = "Remove the hourly schedule and the files written by install")]
     Uninstall(UninstallArgs),
+    #[command(about = "Exchange usage with every [[sync]] target in the config file now")]
+    Sync(SyncArgs),
 }
 
 #[derive(Debug, Args)]
@@ -100,6 +107,32 @@ struct UninstallArgs {
     dry_run: bool,
 }
 
+#[derive(Debug, Args)]
+struct SyncArgs {
+    #[command(subcommand)]
+    command: Option<SyncCommand>,
+    #[arg(
+        long,
+        global = true,
+        value_name = "DIR",
+        help = "Data directory; overrides TBT_DATA_DIR and the config file"
+    )]
+    data_dir: Option<PathBuf>,
+    #[arg(
+        long,
+        global = true,
+        value_name = "FILE",
+        help = "Config file [default: <config dir>/tokenburntrack/config.toml]"
+    )]
+    config: Option<PathBuf>,
+}
+
+#[derive(Debug, Subcommand)]
+enum SyncCommand {
+    #[command(about = "Answer another PC on stdin and stdout; that PC runs this over SSH")]
+    Serve,
+}
+
 #[derive(Debug, Clone, Copy, ValueEnum)]
 enum Trigger {
     Hourly,
@@ -121,7 +154,9 @@ impl From<Trigger> for RunTrigger {
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
-    match run(cli) {
+    // Kept until the end, so the error below reaches the log file too.
+    let mut log_guard = None;
+    match run(cli, &mut log_guard) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             tracing::error!("{e:#}");
@@ -131,25 +166,20 @@ fn main() -> ExitCode {
     }
 }
 
-fn run(cli: Cli) -> anyhow::Result<()> {
-    if cli.command.is_some() && tbt_core::sandbox::in_flatpak() {
-        bail!(
-            "install and uninstall do not work inside Flatpak; turn on \"Collect while closed\" in the app's settings instead"
-        );
-    }
+fn run(cli: Cli, log_guard: &mut Option<WorkerGuard>) -> anyhow::Result<()> {
     match &cli.command {
+        Some(Command::Install(_) | Command::Uninstall(_)) if tbt_core::sandbox::in_flatpak() => {
+            bail!(
+                "install and uninstall do not work inside Flatpak; turn on \"Collect while closed\" in the app's settings instead"
+            );
+        }
         Some(Command::Install(args)) => return install(args),
         Some(Command::Uninstall(args)) => return uninstall(args),
+        Some(Command::Sync(args)) => return sync(args, log_guard),
         None => {}
     }
     let config = load_config(cli.config.as_deref())?;
-    let data_dir = cli
-        .data_dir
-        .clone()
-        .or_else(|| config.resolve_data_dir())
-        .context("no data directory: pass --data-dir or set TBT_DATA_DIR")?;
-    std::fs::create_dir_all(&data_dir)
-        .with_context(|| format!("cannot create data directory {}", data_dir.display()))?;
+    let data_dir = create_data_dir(cli.data_dir.as_deref(), &config)?;
     let _instance = if cli.once {
         None
     } else {
@@ -164,25 +194,30 @@ fn run(cli: Cli) -> anyhow::Result<()> {
             }
         }
     };
-    let _log_guard = init_logging(&data_dir)?;
+    *log_guard = Some(init_logging(&data_dir)?);
     tracing::info!(data_dir = %data_dir.display(), once = cli.once, "tbt-daemon starting");
 
     let interval = config.sync_interval_minutes;
     let mut loaded = config.clone();
-    let mut collector = Collector::builtin(data_dir.clone(), config);
+    let mut collector = Arc::new(Collector::builtin(data_dir.clone(), config));
     if cli.once {
         let trigger = cli.trigger.map_or(RunTrigger::Hourly, RunTrigger::from);
-        return run_once(&collector, trigger);
+        let result = run_once(&collector, trigger);
+        if trigger != RunTrigger::Watch {
+            collector.sync_peers();
+        }
+        return result;
     }
 
     let first = cli.trigger.map_or(RunTrigger::Startup, RunTrigger::from);
+    let mut peer_sync = PeerSyncThread::default();
     let (_stop_tx, stop_rx) = crossbeam_channel::bounded::<()>(1);
     scheduler::run_loop(interval, first, &stop_rx, |trigger| {
         match load_config(cli.config.as_deref()) {
             Ok(fresh) if fresh != loaded => {
                 tracing::info!("config changed; reloading");
                 loaded = fresh.clone();
-                collector = Collector::builtin(data_dir.clone(), fresh);
+                collector = Arc::new(Collector::builtin(data_dir.clone(), fresh));
             }
             Ok(_) => {}
             Err(e) => tracing::warn!("config reload failed, keeping the previous one: {e:#}"),
@@ -191,8 +226,83 @@ fn run(cli: Cli) -> anyhow::Result<()> {
             tracing::error!("ingest run failed: {e:#}");
             eprintln!("tbt-daemon: {e:#}");
         }
+        if trigger != RunTrigger::Watch && !collector.config().sync.is_empty() {
+            let collector = collector.clone();
+            peer_sync.start(move || {
+                collector.sync_peers();
+            });
+        }
     });
     Ok(())
+}
+
+/// Syncs with other PCs on a thread of its own, so a hung one cannot stop the collection.
+#[derive(Default)]
+struct PeerSyncThread(Option<JoinHandle<()>>);
+
+impl PeerSyncThread {
+    /// Does nothing while the previous sync is still running.
+    fn start(&mut self, sync: impl FnOnce() + Send + 'static) {
+        if self.0.as_ref().is_some_and(|t| !t.is_finished()) {
+            tracing::warn!("the previous sync with other PCs is still running; skipping this one");
+            return;
+        }
+        match std::thread::Builder::new()
+            .name("peer-sync".into())
+            .spawn(sync)
+        {
+            Ok(thread) => self.0 = Some(thread),
+            Err(e) => tracing::error!("cannot start the sync with other PCs: {e}"),
+        }
+    }
+}
+
+fn sync(args: &SyncArgs, log_guard: &mut Option<WorkerGuard>) -> anyhow::Result<()> {
+    let serve = matches!(args.command, Some(SyncCommand::Serve));
+    if serve && tbt_core::sandbox::in_flatpak() {
+        bail!("SSH sync does not work inside Flatpak; use a shared folder instead");
+    }
+    let config = load_config(args.config.as_deref())?;
+    if !serve && config.sync.is_empty() {
+        let path = args.config.clone().or_else(default_config_path);
+        println!(
+            "nothing to sync with; add a target to {}, for example:\n\n[[sync]]\nssh = \"me@laptop\"\n\nor a folder that both PCs share:\n\n[[sync]]\nfolder = \"~/Sync/tokenburntrack\"",
+            path.unwrap_or_else(|| tbt_collector::config::CONFIG_FILE.into())
+                .display()
+        );
+        return Ok(());
+    }
+    let data_dir = create_data_dir(args.data_dir.as_deref(), &config)?;
+    *log_guard = Some(init_logging(&data_dir)?);
+    let collector = Collector::builtin(data_dir, config);
+    if serve {
+        let events = collector.serve_sync(std::io::stdin().lock(), std::io::stdout().lock())?;
+        tracing::info!(events, "answered a sync from another PC");
+        return Ok(());
+    }
+
+    let targets = collector.sync_peers().targets;
+    for result in &targets {
+        match &result.error {
+            None => println!("synced with {}", result.target),
+            Some(e) => println!("sync with {} failed: {e}", result.target),
+        }
+    }
+    let failed = targets.iter().filter(|t| t.error.is_some()).count();
+    if failed > 0 {
+        bail!("{failed} of {} sync targets failed", targets.len());
+    }
+    Ok(())
+}
+
+fn create_data_dir(flag: Option<&Path>, config: &CollectorConfig) -> anyhow::Result<PathBuf> {
+    let data_dir = flag
+        .map(Path::to_path_buf)
+        .or_else(|| config.resolve_data_dir())
+        .context("no data directory: pass --data-dir or set TBT_DATA_DIR")?;
+    std::fs::create_dir_all(&data_dir)
+        .with_context(|| format!("cannot create data directory {}", data_dir.display()))?;
+    Ok(data_dir)
 }
 
 fn load_config(path: Option<&Path>) -> anyhow::Result<CollectorConfig> {
@@ -247,6 +357,7 @@ fn install(args: &InstallArgs) -> anyhow::Result<()> {
         app,
         data_dir,
         daemon_args,
+        sync: config.sync,
         enable: !args.no_enable,
     };
     let plan = install::install_plan(&target, &options)?;
@@ -288,7 +399,7 @@ fn run_once(collector: &Collector, trigger: RunTrigger) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn init_logging(data_dir: &Path) -> anyhow::Result<tracing_appender::non_blocking::WorkerGuard> {
+fn init_logging(data_dir: &Path) -> anyhow::Result<WorkerGuard> {
     let log_dir = data_dir.join(LOG_DIR);
     std::fs::create_dir_all(&log_dir)
         .with_context(|| format!("cannot create log directory {}", log_dir.display()))?;
@@ -301,12 +412,13 @@ fn init_logging(data_dir: &Path) -> anyhow::Result<tracing_appender::non_blockin
         .context("cannot open the log file")?;
     let (file_writer, guard) = tracing_appender::non_blocking(appender);
     let filter = || EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));
+    let mut stderr_layer = tracing_subscriber::fmt::layer().with_writer(std::io::stderr);
+    if !std::io::stderr().is_terminal() {
+        // Over SSH the last lines end up in the other PC's error message.
+        stderr_layer.set_ansi(false);
+    }
     tracing_subscriber::registry()
-        .with(
-            tracing_subscriber::fmt::layer()
-                .with_writer(std::io::stderr)
-                .with_filter(filter()),
-        )
+        .with(stderr_layer.with_filter(filter()))
         .with(
             tracing_subscriber::fmt::layer()
                 .with_ansi(false)
@@ -316,4 +428,36 @@ fn init_logging(data_dir: &Path) -> anyhow::Result<tracing_appender::non_blockin
         .try_init()
         .context("cannot initialise logging")?;
     Ok(guard)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn peer_syncs_never_overlap_and_survive_a_panic() {
+        let (events, seen) = crossbeam_channel::unbounded();
+        let (release, blocked) = crossbeam_channel::bounded::<()>(0);
+        let mut thread = PeerSyncThread::default();
+        let wait = |t: &PeerSyncThread| {
+            while !t.0.as_ref().unwrap().is_finished() {
+                std::thread::yield_now();
+            }
+        };
+
+        let tx = events.clone();
+        thread.start(move || {
+            let _ = blocked.recv();
+            tx.send("first").unwrap();
+        });
+        let tx = events.clone();
+        thread.start(move || tx.send("overlapping").unwrap());
+        drop(release);
+        wait(&thread);
+
+        thread.start(|| panic!("a crashed sync"));
+        wait(&thread);
+        thread.start(move || events.send("last").unwrap());
+        assert_eq!(seen.iter().collect::<Vec<_>>(), ["first", "last"]);
+    }
 }
