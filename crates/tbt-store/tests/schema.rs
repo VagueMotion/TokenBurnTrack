@@ -23,7 +23,7 @@ fn migrates_empty_db_to_latest() {
     let version: i64 = raw
         .query_row("PRAGMA user_version", [], |r| r.get(0))
         .unwrap();
-    assert_eq!(version, 3);
+    assert_eq!(version, 4);
     assert_eq!(
         tables(&raw),
         [
@@ -38,6 +38,7 @@ fn migrates_empty_db_to_latest() {
             "session",
             "session_model",
             "source_file",
+            "sync_state",
             "usage_event",
             "worktree",
         ]
@@ -109,6 +110,12 @@ fn read_only_cannot_write_but_reads() {
     ));
     assert!(matches!(
         ro.register_harness(&HarnessId::CODEX, "Codex"),
+        Err(StoreError::ReadOnly)
+    ));
+    assert!(matches!(ro.begin_pull_tx(true), Err(StoreError::ReadOnly)));
+    assert!(matches!(ro.reset_sync(None), Err(StoreError::ReadOnly)));
+    assert!(matches!(
+        ro.mark_events_pushed(1),
         Err(StoreError::ReadOnly)
     ));
     assert!(matches!(
