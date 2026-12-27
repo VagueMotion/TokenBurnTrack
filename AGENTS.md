@@ -36,7 +36,8 @@ scripts/cargo build --release
 Run `scripts/check.sh` for the crates you touched before you call a change done. Clippy
 runs with `-D warnings`, so any warning fails.
 
-Full build, install and release details: [docs/install.md](docs/install.md).
+Build and install details: [docs/install.md](docs/install.md). Tests, performance harnesses and
+release packages: [docs/development.md](docs/development.md).
 
 ## Ways to break the user's machine
 
@@ -62,7 +63,7 @@ The tool runs against the developer's real data and desktop. Never:
 - For a database built from the fixtures:
   `TBT_DATA_DIR=<D> scripts/cargo run -p tbt-app --example fixture_db`.
 - For a large synthetic database, use the `perf` example in `tbt-store` (see
-  [docs/install.md](docs/install.md#performance-harnesses)).
+  [docs/development.md](docs/development.md#performance-harnesses)).
 - To test against a real database, copy `tbt.sqlite` into the scratch directory. Never
   symlink it.
 
@@ -118,7 +119,8 @@ prices, cursors or sessions. The most important rules:
 
 ## Documentation
 
-- `docs/` is for users: installing, configuring, which harnesses are read. Update it
-  when behavior, configuration or installation changes.
+- `docs/` is for users: installing, configuring, synchronizing, which harnesses are read.
+  `docs/development.md` is the exception, for contributors. Update them when behavior,
+  configuration or installation changes.
 - Don't document every feature or narrate control flow.
 - When a decision changes, update or remove the docs that describe it.

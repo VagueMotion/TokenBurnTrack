@@ -234,11 +234,66 @@ impl SettingsPage {
                             .loading(connecting)
                             .disabled(disabled)
                             .label(if connecting { "Connecting…" } else { "Connect" })
-                            .on_click(cx.listener(|this, _, _, cx| this.connect_server(cx))),
+                            .on_click(cx.listener(|this, _, _, cx| this.connect_server(None, cx))),
                     )
                     .child(label("The first synchronization starts right after connecting.", cx)),
             )
+            .children(self.render_untrusted(disabled, cx))
             .into_any_element()
+    }
+
+    fn offered_fingerprint(&self, cx: &App) -> Option<String> {
+        self.server_sync
+            .read(cx)
+            .untrusted()
+            .filter(|s| s.url == value(&self.sync.url, cx))
+            .map(|s| s.fingerprint.clone())
+    }
+
+    fn render_untrusted(&self, disabled: bool, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let fingerprint = self.offered_fingerprint(cx)?;
+        let changed = self.server_sync.read(cx).untrusted()?.changed;
+        let (first, second) = fingerprint.split_at(fingerprint.len().div_ceil(2));
+        let block = v_flex()
+            .debug_selector(|| "sync-untrusted".into())
+            .gap_2()
+            .text_sm()
+            .child(div().text_color(cx.theme().danger).child(
+                "This PC does not know the server's certificate. Your username and password were not sent.",
+            ))
+            .children(changed.then(|| {
+                div()
+                    .debug_selector(|| "sync-untrusted-changed".into())
+                    .text_color(cx.theme().danger)
+                    .child("The server now shows a different certificate than the one you just trusted. Someone may be intercepting the connection.")
+            }))
+            .child("Compare this SHA-256 fingerprint with the one in the server's log:")
+            .child(
+                v_flex()
+                    .font_family(cx.theme().mono_font_family.clone())
+                    .child(first.to_owned())
+                    .child(second.to_owned()),
+            )
+            .child(ui::muted_text(
+                "Trust it only if both are the same. If they differ, someone may be intercepting the connection.",
+                cx,
+            ))
+            .child(
+                h_flex().child(
+                    Button::new("sync-trust")
+                        .debug_selector(|| "sync-trust".into())
+                        .small()
+                        .outline()
+                        .disabled(disabled)
+                        .label("Trust and connect")
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if this.offered_fingerprint(cx).as_ref() == Some(&fingerprint) {
+                                this.connect_server(Some(fingerprint.clone()), cx);
+                            }
+                        })),
+                ),
+            );
+        Some(block.into_any_element())
     }
 
     fn render_connected(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -391,12 +446,13 @@ impl SettingsPage {
             .into_any_element()
     }
 
-    fn connect_server(&mut self, cx: &mut Context<Self>) {
+    fn connect_server(&mut self, trusted: Option<String>, cx: &mut Context<Self>) {
         let f = &self.sync;
         let [url, username, password, device] =
             [&f.url, &f.username, &f.password, &f.device].map(|e| value(e, cx));
-        self.server_sync
-            .update(cx, |s, cx| s.connect(url, username, password, device, cx));
+        self.server_sync.update(cx, |s, cx| {
+            s.connect(url, username, password, device, trusted, cx)
+        });
     }
 
     fn sync_server(&mut self, full: bool, cx: &mut Context<Self>) {

@@ -85,6 +85,50 @@ fn answer(stream: TcpStream, log: &Mutex<Vec<(String, String)>>) -> std::io::Res
     )
 }
 
+const CERTIFICATE: &[u8] = b"cert";
+const FINGERPRINT: &str = "06:29:84:32:E8:06:6B:29:E2:22:3B:CC:23:AA:95:04:\
+    B5:6A:E5:08:FA:BF:34:35:50:88:69:B9:C3:19:0E:22";
+
+fn start_untrusted() -> (String, Arc<Mutex<usize>>) {
+    let message = |kind: u8, body: &[u8]| {
+        let length = (body.len() as u32).to_be_bytes();
+        [&[kind], &length[1..], body].concat()
+    };
+    let hello = [&[3, 3][..], &[7; 32], &[0, 0xC0, 0x2B, 0]].concat();
+    let certificate = message(0, CERTIFICATE)[1..].to_vec();
+    let key_exchange = [&[3, 0, 0x1D, 32][..], &[9; 32], &[4, 3, 0, 1, 0]].concat();
+    let flight = [
+        message(2, &hello),
+        message(11, &message(0, &certificate)[1..]),
+        message(12, &key_exchange),
+        message(14, &[]),
+    ]
+    .concat();
+    let record = [
+        &[22, 3, 3][..],
+        &(flight.len() as u16).to_be_bytes(),
+        &flight,
+    ]
+    .concat();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("https://{}", listener.local_addr().unwrap());
+    let connections = Arc::new(Mutex::new(0));
+    let count = connections.clone();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let mut stream = stream.unwrap();
+            *count.lock().unwrap() += 1;
+            let mut head = [0; 5];
+            stream.read_exact(&mut head).unwrap();
+            let mut client_hello = vec![0; u16::from_be_bytes([head[3], head[4]]) as usize];
+            stream.read_exact(&mut client_hello).unwrap();
+            stream.write_all(&record).unwrap();
+            stream.read_to_end(&mut Vec::new()).ok();
+        }
+    });
+    (url, connections)
+}
+
 struct Pc {
     dir: TempDir,
 }
@@ -115,7 +159,15 @@ impl Pc {
     }
 
     fn connect(&self, server: &Server) {
-        tbt_sync::connect(&self.data_dir(), &server.url, "me", PASSWORD, "laptop").unwrap();
+        tbt_sync::connect(
+            &self.data_dir(),
+            &server.url,
+            "me",
+            PASSWORD,
+            "laptop",
+            None,
+        )
+        .unwrap();
     }
 
     fn save(&self, interval: Option<u32>) {
@@ -217,6 +269,43 @@ fn the_typed_password_reaches_the_server_and_is_cleared(cx: &mut TestAppContext)
 }
 
 #[gpui::test]
+fn an_unknown_certificate_must_be_trusted_first(cx: &mut TestAppContext) {
+    let ((url, connections), pc) = (start_untrusted(), Pc::new());
+    let (sync, mut cx) = pc.open(cx);
+    let offered = |cx: &mut VisualTestContext| cx.debug_bounds("sync-untrusted").is_some();
+    fill(&mut cx, "sync-url", &url);
+    fill(&mut cx, "sync-username", "me");
+    fill(&mut cx, "sync-password", PASSWORD);
+    click(&mut cx, "sync-connect");
+    assert!(offered(&mut cx));
+    assert!(errors(&sync, &mut cx).is_empty());
+    let fingerprint = sync.read_with(&cx, |s, _| s.untrusted().map(|u| u.fingerprint.clone()));
+    assert_eq!(fingerprint.as_deref(), Some(FINGERPRINT));
+
+    fill(&mut cx, "sync-url", "0");
+    assert!(!offered(&mut cx));
+    cx.simulate_keystrokes("backspace");
+    click(&mut cx, "sync-connect");
+    assert!(offered(&mut cx));
+    assert_eq!(*connections.lock().unwrap(), 2);
+
+    let changed = |cx: &mut VisualTestContext| cx.debug_bounds("sync-untrusted-changed").is_some();
+    assert!(!changed(&mut cx));
+    sync.update(&mut cx, |s, cx| {
+        let [url, username, password, device] = [&url, "me", PASSWORD, "pc"].map(str::to_owned);
+        s.connect(url, username, password, device, Some("AA".into()), cx);
+    });
+    draw(&mut cx);
+    assert!(offered(&mut cx) && changed(&mut cx));
+
+    click(&mut cx, "sync-trust");
+    assert_eq!(*connections.lock().unwrap(), 4);
+    assert!(!offered(&mut cx));
+    assert!(errors(&sync, &mut cx)[0].contains("invalid peer certificate"));
+    assert!(!sync.read_with(&cx, |s, _| s.connected()));
+}
+
+#[gpui::test]
 fn the_interval_choice_switches_and_is_saved(cx: &mut TestAppContext) {
     let pc = Pc::new();
     let (_, mut cx) = pc.open(cx);
@@ -250,7 +339,14 @@ fn mock_data_turns_the_tab_off(cx: &mut TestAppContext) {
     click(&mut cx, "sync-connect");
     assert!(errors(&sync, &mut cx).is_empty());
     sync.update(&mut cx, |s, cx| {
-        s.connect("x".into(), "me".into(), PASSWORD.into(), "pc".into(), cx);
+        s.connect(
+            "x".into(),
+            "me".into(),
+            PASSWORD.into(),
+            "pc".into(),
+            None,
+            cx,
+        );
         assert_eq!(s.activity(), None);
         s.sync_now(true, cx);
         assert_eq!(s.activity(), None);

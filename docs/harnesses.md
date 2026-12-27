@@ -26,80 +26,72 @@ Source files are only ever read. Changing where a harness is read from is covere
 
 ## Notes per harness
 
-**Grok Build.** Grok Build 2.x writes `usage.json` only when a turn ends, so a turn
-still running shows up after it finishes. 2.x does not report a dollar amount; cost comes
-from the price table. The 1.x reader was built from upstream source rather than real logs,
-so treat its numbers with more caution.
+**Grok Build.** Grok Build 2.x writes `usage.json` only when a turn ends, so a turn still
+running shows up after it finishes. 2.x does not report a dollar amount; cost comes from
+the price table.
 
-**Cursor.** Treat its numbers with more caution too: the chat database format is not
-documented. It reads the agent and chat
-panel's per-message `tokenCount`, which Cursor does not fill in for every model, and it
-does not read the `cursor-agent` CLI.
+**Cursor.** Treat its numbers with more caution: the chat database format is not
+documented. It reads the agent and chat panel's per-message `tokenCount`, which Cursor
+does not fill in for every model, and it does not read the `cursor-agent` CLI.
 
-**GitHub Copilot CLI.** Built from the published event schema, not real logs. Copilot
-does not write per-call usage to disk, only per-model running totals at checkpoints and at
-shutdown, so each usage row covers the calls since the previous total, and only the CLI is
-read, not Copilot in VS Code or other editors.
+**GitHub Copilot CLI.** Copilot does not write per-call usage to disk, only per-model
+running totals at checkpoints and at shutdown, so each usage row covers the calls since
+the previous total, and only the CLI is read, not Copilot in VS Code or other editors.
 
 **Antigravity.** Antigravity keeps token counts in undocumented protobuf blobs, and the
 field layout comes from other open-source usage trackers, not from Google. Model names
-come from the model picker label (`Gemini 3.6 Flash (High)` → `gemini-3.6-flash`), or
-from the response model when it extends that name (`gemini-3.1-pro-preview`), so the
-thinking level is not priced separately. Messages are not read.
+come from the model picker label (`Gemini 3.6 Flash (High)` → `gemini-3.6-flash`), or from
+the response model when it extends that name (`gemini-3.1-pro-preview`), so the thinking
+level is not priced separately. Messages are not read.
 
 **LM Studio.** Models run locally, so its usage is counted but has no price unless you add
 one for the `lmstudio` provider.
 
-**Zed Agent.** Built from Zed's source, not real threads. Zed keeps only a running token
-total per thread, so each usage row covers the calls since the previous read, is timed at
-the thread's last update and is charged to the model the thread had selected then. Threads
-run through external agents (Claude Code, Codex, Gemini CLI) are not in Zed's database;
-they are counted by those harnesses. Models served by LM Studio, Ollama or llama.cpp keep
-that provider, so they have no price.
+**Zed Agent.** Zed keeps only a running token total per thread, so each usage row covers
+the calls since the previous read, is timed at the thread's last update and is charged to
+the model the thread had selected then. Threads run through external agents (Claude Code,
+Codex, Gemini CLI) are not in Zed's database; they are counted by those harnesses. Models
+served by LM Studio, Ollama or llama.cpp keep that provider, so they have no price.
 
-**Goose.** Built from Goose's source, not real sessions. It reads Goose's per-call usage
-ledger, keeps Goose's own cost only when the provider reported it, and skips sessions run
-through the Claude Code, Codex, Gemini CLI, Copilot or pi providers, which those harnesses
-already count. Sessions from before the ledger (Goose before schema version 15) only have
-a running total, so each of their usage rows covers the calls since the previous read and
-is timed at the session's last update. Models served by Goose's local providers (Ollama,
-LM Studio, llama-swap, built-in local inference and the like) keep that provider, so they
-have no price.
+**Goose.** The adapter reads Goose's per-call usage ledger, keeps Goose's own cost only
+when the provider reported it, and skips sessions run through the Claude Code, Codex,
+Gemini CLI, Copilot or pi providers, which those harnesses already count. Sessions from
+before the ledger (Goose before schema version 15) only have a running total, so each of
+their usage rows covers the calls since the previous read and is timed at the session's
+last update. Models served by Goose's local providers (Ollama, LM Studio, llama-swap,
+built-in local inference and the like) keep that provider, so they have no price.
 
-**DeepSeek Harness.** Built from DeepSeek Harness's source, not real sessions. It reads the
-usage on each model reply, on failed attempts that were retried, and on compaction
-summaries; session titles written by a model are not counted, since their usage is not
-saved. A fork skips the rows it copied from its parent, and subagents are their own
-sessions linked to their parent. The `deepseek-official`, `deepseek-account` and
-`deepseek-messages` providers are priced as `deepseek`; other providers keep their name.
+**DeepSeek Harness.** The adapter reads the usage on each model reply, on failed attempts
+that were retried, and on compaction summaries; session titles written by a model are not
+counted, since their usage is not saved. A fork skips the rows it copied from its parent,
+and subagents are their own sessions linked to their parent. The `deepseek-official`,
+`deepseek-account` and `deepseek-messages` providers are priced as `deepseek`; other
+providers keep their name.
 
-**OpenClaw.** Built from OpenClaw's source, not real sessions. It reads the usage OpenClaw
-records on each model reply in its per-agent database, the same usage OpenClaw's own usage
-report counts. Transcripts that OpenClaw has moved to cold storage (by default after 30 days
-without activity) are not read, so a session that went cold before the first sync is
-missing. Rows a fork copied from its parent are skipped. Replies run through a CLI backend
-such as Claude CLI are in OpenClaw's transcript too, so they may also be counted by that
-CLI's own harness. A PostgreSQL-backed OpenClaw is not read.
+**OpenClaw.** The adapter reads the usage OpenClaw records on each model reply in its
+per-agent database, the same usage OpenClaw's own usage report counts. Transcripts that
+OpenClaw has moved to cold storage (by default after 30 days without activity) are not
+read, so a session that went cold before the logs were first read is missing. Rows a fork
+copied from its parent are skipped. Replies run through a CLI backend such as Claude CLI
+are in OpenClaw's transcript too, so they may also be counted by that CLI's own harness. A
+PostgreSQL-backed OpenClaw is not read.
 
-**Hermes Agent.** Built from Hermes Agent's source, not real sessions. Hermes keeps only a
-running token total per session, model, provider and task (the main loop and auxiliary
-calls such as title generation or vision), so each usage row covers the calls since the
-previous read and is timed at the last call. Hermes's own cost estimates are not used.
-Subagents are linked to the session that started them; sessions that continue after a
-compression stand on their own. Models served by LM Studio or a `custom` endpoint keep that
-provider, so they have no price.
+**Hermes Agent.** Hermes keeps only a running token total per session, model, provider and
+task (the main loop and auxiliary calls such as title generation or vision), so each usage
+row covers the calls since the previous read and is timed at the last call. Hermes's own
+cost estimates are not used. Subagents are linked to the session that started them;
+sessions that continue after a compression stand on their own. Models served by LM Studio
+or a `custom` endpoint keep that provider, so they have no price.
 
-**oh-my-pi.** Built from oh-my-pi's source, not real sessions. It reads the usage on each
-model reply and on each side call oh-my-pi records in the session (titles, compaction,
-commit messages, web search and the like). Subagent and advisor transcripts are linked to
-the session that started them. A fork skips the turns it copied from its parent.
-Transcripts that oh-my-pi has compressed (`.jsonl.gz`) are not read. Under Flatpak only
-`~/.omp/agent/sessions` is readable, so profiles and an XDG data folder need a
-`flatpak override`.
+**oh-my-pi.** The adapter reads the usage on each model reply and on each side call
+oh-my-pi records in the session (titles, compaction, commit messages, web search and the
+like). Subagent and advisor transcripts are linked to the session that started them. A
+fork skips the turns it copied from its parent. Transcripts that oh-my-pi has compressed
+(`.jsonl.gz`) are not read. Under Flatpak only `~/.omp/agent/sessions` is readable, so
+profiles and an XDG data folder need a `flatpak override`.
 
-**TRAE CLI.** Built from other open-source readers' notes on TRAE CLI 2.x, not real logs.
-TRAE CLI 2.x writes Codex-style rollouts, so they are read like Codex sessions. Calls
-made through TRAE's own service are priced by the model's vendor (`gpt-*` as OpenAI,
-`claude-*` as Anthropic and so on); other models keep the `trae` provider and have no
-price. TRAE CLI 1.x and the TRAE IDE are not read: the IDE keeps its chats in an encrypted
-database without token counts.
+**TRAE CLI.** TRAE CLI 2.x writes Codex-style rollouts, so they are read like Codex
+sessions. Calls made through TRAE's own service are priced by the model's vendor (`gpt-*`
+as OpenAI, `claude-*` as Anthropic and so on); other models keep the `trae` provider and
+have no price. TRAE CLI 1.x and the TRAE IDE are not read: the IDE keeps its chats in an
+encrypted database without token counts.

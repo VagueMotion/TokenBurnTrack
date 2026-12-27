@@ -29,6 +29,7 @@
   <a href="#-screenshots">Screenshots</a> ·
   <a href="#-supported-harnesses">Harnesses</a> ·
   <a href="#-privacy">Privacy</a> ·
+  <a href="#-sync-between-pcs">Sync</a> ·
   <a href="docs/configuration.md">Configuration</a>
 </p>
 
@@ -43,9 +44,9 @@ Download from the [latest release](https://github.com/VagueMotion/TokenBurnTrack
 
 | Platform | App | Download |
 |---|---|---|
-| Windows | `TokenBurnTrack-<version>-windows-x64.exe` | [![Download for Windows](https://img.shields.io/badge/Download-0078D4?style=for-the-badge&logo=data:image/svg%2bxml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCIgcm9sZT0iaW1nIj48ZyBmaWxsPSIjZmZmIj48cmVjdCB4PSIwIiB5PSIwIiB3aWR0aD0iMTEuNCIgaGVpZ2h0PSIxMS40Ii8+PHJlY3QgeD0iMTIuNiIgeT0iMCIgd2lkdGg9IjExLjQiIGhlaWdodD0iMTEuNCIvPjxyZWN0IHg9IjAiIHk9IjEyLjYiIHdpZHRoPSIxMS40IiBoZWlnaHQ9IjExLjQiLz48cmVjdCB4PSIxMi42IiB5PSIxMi42IiB3aWR0aD0iMTEuNCIgaGVpZ2h0PSIxMS40Ii8+PC9nPjwvc3ZnPgo=)](https://github.com/VagueMotion/TokenBurnTrack/releases/download/v1.2.0/TokenBurnTrack-1.2.0-windows-x64.exe) |
-| macOS | `TokenBurnTrack-<version>-macos-universal.dmg` | [![Download for macOS](https://img.shields.io/badge/Download-000000?style=for-the-badge&logo=apple&logoColor=white)](https://github.com/VagueMotion/TokenBurnTrack/releases/download/v1.2.0/TokenBurnTrack-1.2.0-macos-universal.dmg) |
-| Linux | `TokenBurnTrack-<version>-x86_64.flatpak` (preferred) or `.AppImage` | [![Download Flatpak for Linux](https://img.shields.io/badge/Download%20Flatpak-FCC624?style=for-the-badge&logo=linux&logoColor=black)](https://github.com/VagueMotion/TokenBurnTrack/releases/download/v1.2.0/TokenBurnTrack-1.2.0-x86_64.flatpak) [![Download AppImage for Linux](https://img.shields.io/badge/Download%20AppImage-FCC624?style=for-the-badge&logo=linux&logoColor=black)](https://github.com/VagueMotion/TokenBurnTrack/releases/download/v1.2.0/TokenBurnTrack-1.2.0-x86_64.AppImage) |
+| Windows | `TokenBurnTrack-<version>-windows-x64.exe` | [![Download for Windows](https://img.shields.io/badge/Download-0078D4?style=for-the-badge&logo=data:image/svg%2bxml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCIgcm9sZT0iaW1nIj48ZyBmaWxsPSIjZmZmIj48cmVjdCB4PSIwIiB5PSIwIiB3aWR0aD0iMTEuNCIgaGVpZ2h0PSIxMS40Ii8+PHJlY3QgeD0iMTIuNiIgeT0iMCIgd2lkdGg9IjExLjQiIGhlaWdodD0iMTEuNCIvPjxyZWN0IHg9IjAiIHk9IjEyLjYiIHdpZHRoPSIxMS40IiBoZWlnaHQ9IjExLjQiLz48cmVjdCB4PSIxMi42IiB5PSIxMi42IiB3aWR0aD0iMTEuNCIgaGVpZ2h0PSIxMS40Ii8+PC9nPjwvc3ZnPgo=)](https://github.com/VagueMotion/TokenBurnTrack/releases/download/v1.3.0/TokenBurnTrack-1.3.0-windows-x64.exe) |
+| macOS | `TokenBurnTrack-<version>-macos-universal.dmg` | [![Download for macOS](https://img.shields.io/badge/Download-000000?style=for-the-badge&logo=apple&logoColor=white)](https://github.com/VagueMotion/TokenBurnTrack/releases/download/v1.3.0/TokenBurnTrack-1.3.0-macos-universal.dmg) |
+| Linux | `TokenBurnTrack-<version>-x86_64.flatpak` (preferred) or `.AppImage` | [![Download Flatpak for Linux](https://img.shields.io/badge/Download%20Flatpak-FCC624?style=for-the-badge&logo=linux&logoColor=black)](https://github.com/VagueMotion/TokenBurnTrack/releases/download/v1.3.0/TokenBurnTrack-1.3.0-x86_64.flatpak) [![Download AppImage for Linux](https://img.shields.io/badge/Download%20AppImage-FCC624?style=for-the-badge&logo=linux&logoColor=black)](https://github.com/VagueMotion/TokenBurnTrack/releases/download/v1.3.0/TokenBurnTrack-1.3.0-x86_64.AppImage) |
 
 The app reads the logs on startup, every hour and on *Sync now*, but only while it is
 open. The daemon (`tbt-daemon`) is a small collector without a window that runs once an
@@ -103,9 +104,10 @@ install -Dm755 target/release/tbt-daemon ~/.local/bin/tbt-daemon
 ~/.local/bin/tbt-daemon install --app ~/.local/bin/tbt-app
 ```
 
-System dependencies, what `install` writes, the daemon options, tests and release
-builds are in [docs/install.md](docs/install.md). Settings are in
-[docs/configuration.md](docs/configuration.md).
+System dependencies, what `install` writes and the daemon options are in
+[docs/install.md](docs/install.md), settings in
+[docs/configuration.md](docs/configuration.md), and tests and release builds in
+[docs/development.md](docs/development.md).
 
 ## 🧭 How it works
 
@@ -138,7 +140,7 @@ builds are in [docs/install.md](docs/install.md). Settings are in
   or a Windows scheduled task, and shares a lock with the app so only one ingests at a
   time.
 - **Optional synchronization.** Combine the usage of several PCs through a
-  [server you run yourself](docs/configuration.md#synchronization-with-your-own-server).
+  [server you run yourself](#-sync-between-pcs).
 
 ## 🖼️ Screenshots
 
@@ -157,25 +159,35 @@ The screenshots use anonymized fixture data.
 | OpenCode | ✅ | Passive reader `~/.local/share/opencode/opencode.db` |
 | LM Studio | ✅ | Passive reader `~/.lmstudio/conversations/**/*.conversation.json` |
 | Gemini CLI | ✅ | Passive reader `~/.gemini/tmp/<project>/chats/*.jsonl` |
-| Grok Build | ✅ | Passive reader `~/.grok/agent-host/sessions/*/usage.json` (2.x) and `~/.grok/sessions/**/usage.json` (1.x, 🧪) |
-| pi | 🧪 | Passive reader `~/.pi/agent/sessions/**/*.jsonl` |
-| oh-my-pi | 🧪 | Passive reader `~/.omp/agent/sessions/**/*.jsonl` |
-| Cursor | 🧪 | Passive reader `~/.config/Cursor/User/globalStorage/state.vscdb` |
-| GitHub Copilot CLI | 🧪 | Passive reader `~/.copilot/session-state/*/events.jsonl` |
+| Grok Build | ✅ | Passive reader `~/.grok/agent-host/sessions/*/usage.json` (2.x) and `~/.grok/sessions/**/usage.json` (1.x) |
+| pi | ✅ | Passive reader `~/.pi/agent/sessions/**/*.jsonl` |
+| oh-my-pi | ✅ | Passive reader `~/.omp/agent/sessions/**/*.jsonl` |
+| Cursor | ✅ | Passive reader `~/.config/Cursor/User/globalStorage/state.vscdb` |
+| GitHub Copilot CLI | ✅ | Passive reader `~/.copilot/session-state/*/events.jsonl` |
 | Antigravity | ✅ | Passive reader `~/.gemini/antigravity*/conversations/*.db` |
-| Zed Agent | 🧪 | Passive reader `~/.local/share/zed/threads/threads.db` |
-| Goose | 🧪 | Passive reader `~/.local/share/goose/sessions/sessions.db` |
-| DeepSeek Harness | 🧪 | Passive reader `~/.dsh/sessions/**/session.v*.jsonl.zstd` |
-| OpenClaw | 🧪 | Passive reader `~/.openclaw/agents/*/agent/openclaw-agent.sqlite` |
-| TRAE CLI | 🧪 | Passive reader `~/.trae/cli/sessions/**/*.jsonl` (TRAE CLI 2.x; not the TRAE IDE) |
-| Hermes Agent | 🧪 | Passive reader `~/.hermes/state.db` and `~/.hermes/profiles/*/state.db` |
+| Zed Agent | ✅ | Passive reader `~/.local/share/zed/threads/threads.db` |
+| Goose | ✅ | Passive reader `~/.local/share/goose/sessions/sessions.db` |
+| DeepSeek Harness | ✅ | Passive reader `~/.dsh/sessions/**/session.v*.jsonl.zstd` |
+| OpenClaw | ✅ | Passive reader `~/.openclaw/agents/*/agent/openclaw-agent.sqlite` |
+| TRAE CLI | ✅ | Passive reader `~/.trae/cli/sessions/**/*.jsonl` (TRAE CLI 2.x; not the TRAE IDE) |
+| Hermes Agent | ✅ | Passive reader `~/.hermes/state.db` and `~/.hermes/profiles/*/state.db` |
 | Generic JSONL | ⚙️ | Passive reader for any JSONL log described in `config.toml` |
 
-✅ tested on real logs · 🧪 built from upstream source or schema, no real logs yet ·
-⚙️ format defined by you.
+✅ tested on real logs · ⚙️ format defined by you.
 Paths per platform and per-harness caveats are in [docs/harnesses.md](docs/harnesses.md),
 and how to read a harness from another location in
 [docs/configuration.md](docs/configuration.md#harness-locations).
+
+## 🔄 Sync between PCs
+
+[TokenBurnTrack Server](https://github.com/VagueMotion/TokenBurnTrack-server) is an optional,
+self-hosted server that passes usage data between your PCs, so each one shows the total. It
+runs as one small Docker container and stores the usage data in a single SQLite file.
+
+1. Run the server and create your login on its web page.
+2. On each PC, connect to it in *Settings → Synchronization*.
+
+The setup, updates and known limits are in [docs/sync.md](docs/sync.md).
 
 ## 🔒 Privacy
 
@@ -189,8 +201,10 @@ Everything stays on your machine unless you connect a sync server. The data dire
 - `collector.lock`: the lock shared by the app and the daemon;
 - `daemon.lock`: held by a long-running `tbt-daemon`, so only one runs per data
   directory;
-- `sync_account.json` and `sync.lock`: only if you use a sync server, its address and your
-  login (a token, never the password), and a lock so only one synchronization runs;
+- `sync_account.json` and `sync.lock`: only if you use a sync server, its address, your
+  login (a token, never the password) and the fingerprint of the certificate you trusted, and
+  a lock so only one synchronization runs;
+- `window_state.json` and `ui_state.json`: the remembered window and view;
 - `logs/`: daily-rotated daemon logs (30 days kept).
 
 Message content depends on the `privacy` setting:

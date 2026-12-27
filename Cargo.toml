@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/*"]
 
 [workspace.package]
-version = "1.3.0"
+version = "1.3.1"
 edition = "2024"
 rust-version = "1.100"
 license = "GPL-3.0-or-later"
@@ -27,6 +27,8 @@ serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["raw_value"] }
 toml = "1.2"
 ureq = "3.6"
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "logging", "std", "tls12"] }
+webpki-roots = "1"
 flate2 = "1.1"
 sha2 = "0.11"
 rust_decimal = { version = "1.43", features = ["serde-str"] }
@@ -52,6 +54,7 @@ crossbeam-channel = "0.5"
 insta = { version = "1.49", features = ["json", "yaml", "redactions"] }
 proptest = "1.12"
 tempfile = "3.27"
+rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs"] }
 
 [profile.dev.package."*"]
 opt-level = 1

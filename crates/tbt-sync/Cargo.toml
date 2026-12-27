@@ -12,13 +12,16 @@ tbt-pricing.workspace = true
 tbt-store.workspace = true
 tbt-collector.workspace = true
 flate2.workspace = true
+rustls.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 ureq.workspace = true
+webpki-roots.workspace = true
 
 [dev-dependencies]
+rcgen.workspace = true
 rusqlite.workspace = true
 tempfile.workspace = true
