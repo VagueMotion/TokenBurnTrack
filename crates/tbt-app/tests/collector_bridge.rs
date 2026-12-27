@@ -1,7 +1,8 @@
 mod common;
 
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use jiff::Timestamp;
 use tbt_adapters::ClaudeCodeAdapter;
@@ -83,9 +84,10 @@ fn run_ingests_fixtures_and_signals_data_changed() {
     let mut state = AppState::new("UTC".to_owned());
     state.syncing = true;
     assert!(state.apply_sync_result(&result));
+    assert_eq!(state.sync_status(Timestamp::now()), "just now");
     assert_eq!(
-        state.sync_status(Timestamp::now()),
-        format!("Synced just now · +{} events", run.events_new)
+        state.sync_tooltip(Timestamp::now()),
+        Some(format!("Last sync just now · +{} events", run.events_new))
     );
 
     let again = core.run(RunTrigger::Manual);
@@ -95,8 +97,8 @@ fn run_ingests_fixtures_and_signals_data_changed() {
     assert_eq!(second.events_new, 0);
     assert!(state.apply_sync_result(&again));
     assert_eq!(
-        state.sync_status(Timestamp::now()),
-        "Synced just now · +0 events"
+        state.sync_tooltip(Timestamp::now()).as_deref(),
+        Some("Last sync just now · +0 events")
     );
 }
 
@@ -129,6 +131,46 @@ fn held_lock_reports_daemon_busy_until_its_run_lands() {
     let runs = data.ingest_runs(1).unwrap();
     assert!(daemon_finished(busy_at, &runs));
     assert!(data.has_data().unwrap());
+}
+
+#[test]
+fn an_ingest_waits_for_a_price_update_instead_of_reporting_busy() {
+    let sb = sandbox();
+    let gate = Arc::new(Mutex::new(()));
+    let core = Arc::new(SyncCore::new(collector(&sb.data_dir)).with_write_gate(gate.clone()));
+    let applying = gate.lock().unwrap();
+    let LockAttempt::Acquired(lock) = CollectorLock::try_acquire(&sb.data_dir).unwrap() else {
+        panic!("lock should be free");
+    };
+    let ingest = {
+        let core = core.clone();
+        std::thread::spawn(move || core.run(RunTrigger::Hourly))
+    };
+    while !core.is_running() {
+        std::thread::yield_now();
+    }
+    std::thread::sleep(Duration::from_millis(100));
+    assert!(!ingest.is_finished());
+    drop((lock, applying));
+    let result = ingest.join().unwrap();
+    assert!(matches!(result, SyncResult::Finished(_)), "{result:?}");
+}
+
+#[test]
+fn a_poisoned_gate_does_not_stop_the_ingest() {
+    let sb = sandbox();
+    let gate = Arc::new(Mutex::new(()));
+    let core = SyncCore::new(collector(&sb.data_dir)).with_write_gate(gate.clone());
+    std::thread::spawn(move || {
+        let _guard = gate.lock().unwrap();
+        panic!("poison the gate");
+    })
+    .join()
+    .unwrap_err();
+    assert!(matches!(
+        core.run(RunTrigger::Hourly),
+        SyncResult::Finished(_)
+    ));
 }
 
 #[test]
@@ -168,10 +210,19 @@ fn config_saved_while_running_applies_to_the_next_run() {
             HarnessId::CODEX,
             HarnessId::OPENCODE,
             HarnessId::GEMINI_CLI,
+            HarnessId::CURSOR,
+            HarnessId::COPILOT_CLI,
+            HarnessId::GROK_BUILD,
+            HarnessId::ANTIGRAVITY,
             HarnessId::LMSTUDIO,
+            HarnessId::PI,
             HarnessId::ZED,
             HarnessId::GOOSE,
             HarnessId::DEEPSEEK_HARNESS,
+            HarnessId::OPENCLAW,
+            HarnessId::HERMES_AGENT,
+            HarnessId::OH_MY_PI,
+            HarnessId::TRAE_CLI,
         ] {
             store.register_harness(&id, id.as_str()).unwrap();
             store.set_harness_enabled(&id, false).unwrap();
@@ -202,7 +253,7 @@ dedup_key = "{{$.id}}"
     ))
     .unwrap();
 
-    let saved = Arc::new(std::sync::Mutex::new(CollectorConfig::default()));
+    let saved = Arc::new(Mutex::new(CollectorConfig::default()));
     let config = saved.clone();
     let core = SyncCore::new(collector(&sb.data_dir))
         .reloading_config(move || Ok(config.lock().unwrap().clone()));

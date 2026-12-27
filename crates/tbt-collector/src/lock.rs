@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 
 pub const LOCK_FILE: &str = "collector.lock";
 pub const DAEMON_LOCK_FILE: &str = "daemon.lock";
+pub const SYNC_LOCK_FILE: &str = "sync.lock";
 
 pub fn lock_path(data_dir: &Path) -> PathBuf {
     data_dir.join(LOCK_FILE)
@@ -34,6 +35,10 @@ impl CollectorLock {
 
     pub fn try_acquire_daemon(data_dir: &Path) -> std::io::Result<LockAttempt> {
         Self::try_acquire_file(data_dir, DAEMON_LOCK_FILE)
+    }
+
+    pub fn try_acquire_sync(data_dir: &Path) -> std::io::Result<LockAttempt> {
+        Self::try_acquire_file(data_dir, SYNC_LOCK_FILE)
     }
 
     fn try_acquire_file(data_dir: &Path, name: &str) -> std::io::Result<LockAttempt> {
@@ -96,6 +101,22 @@ mod tests {
         assert_eq!(daemon.path(), dir.path().join(DAEMON_LOCK_FILE));
         assert!(
             CollectorLock::try_acquire_daemon(dir.path())
+                .unwrap()
+                .is_busy()
+        );
+        assert!(!CollectorLock::try_acquire(dir.path()).unwrap().is_busy());
+    }
+
+    #[test]
+    fn sync_lock_is_independent_of_run_lock() {
+        let dir = tempfile::tempdir().unwrap();
+        let LockAttempt::Acquired(sync) = CollectorLock::try_acquire_sync(dir.path()).unwrap()
+        else {
+            panic!("first sync should acquire");
+        };
+        assert_eq!(sync.path(), dir.path().join(SYNC_LOCK_FILE));
+        assert!(
+            CollectorLock::try_acquire_sync(dir.path())
                 .unwrap()
                 .is_busy()
         );

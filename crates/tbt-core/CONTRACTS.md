@@ -75,3 +75,23 @@ No current adapter emits `baseline_hint`: Codex uses per-response `token_usage_r
 Known limits: if a resumed file resets its counter **and** its first total already exceeds the
 old total in every component, the delta is undercounted (the same ambiguity the architecture
 accepts). If the original was never ingested, the first event counts in full.
+
+## Synchronized data
+
+- **Local or pulled.** `usage_event.source_file_id IS NULL` means pulled from a sync server.
+  `session`, `message` and `project` have `local` (0 = pulled, or a session known only because
+  another one names it). Only local rows are pushed.
+- **Claiming.** When the collector reads a record that was pulled before, the record becomes
+  local and is not counted again. For `COPYABLE_HARNESSES` the pulled events and messages of a
+  session are deleted when the session becomes local, and later pulls skip them.
+- **Usage records.** The `dedup_key` of `COPYABLE_HARNESSES` can depend on when the app read, so
+  their events are not synchronized one by one. All local events of a session are sent as one
+  `usage` record, which replaces the pulled events of that session as a whole and is never added
+  to them. A session is sent when it has a local event above `pushed_event`, before the ordinary
+  events, because only those advance `pushed_event`.
+- **Row IDs** of `usage_event` and `message` are never reused, because `sync_state.pushed_event`
+  and `pushed_message` cover every row up to that ID. Code that deletes such rows must first
+  raise `freed_event` and `freed_message`, and rebuild the rollups.
+- **Pending sessions.** A local session is pushed when its exported JSON differs from
+  `synced_json`. A pull only fills missing values of a local session and widens its time span.
+- **Pulled project paths** belong to another PC and are never looked up on the local disk.

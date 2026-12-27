@@ -12,7 +12,9 @@ use tbt_core::{
 };
 
 use crate::proto;
-use crate::sqlite::{is_busy, is_read_only, open_read_only, table_exists, wal_path};
+use crate::sqlite::{
+    copy_to_snapshot, is_busy, is_cannot_open, is_read_only, open_read_only, table_exists, wal_path,
+};
 use crate::uri::file_uri_to_path;
 
 const HARNESS: HarnessId = HarnessId::ANTIGRAVITY;
@@ -132,9 +134,15 @@ impl AntigravityAdapter {
         state: State,
         now: Timestamp,
     ) -> rusqlite::Result<(ReadBatch, State)> {
-        match self.read_db_with(src, state.clone(), now, false) {
-            Err(e) if is_read_only(&e) && !wal_path(&src.path).exists() => {
-                self.read_db_with(src, state, now, true)
+        match self.read_db_with(&src.path, src, state.clone(), now, false) {
+            Err(e) if (is_read_only(&e) || is_cannot_open(&e)) && !wal_path(&src.path).exists() => {
+                self.read_db_with(&src.path, src, state, now, true)
+            }
+            Err(e) if is_read_only(&e) || is_cannot_open(&e) => {
+                let Ok(snap) = copy_to_snapshot(&src.path) else {
+                    return Err(e);
+                };
+                self.read_db_with(&snap.db_path, src, state, now, false)
             }
             other => other,
         }
@@ -142,12 +150,13 @@ impl AntigravityAdapter {
 
     fn read_db_with(
         &self,
+        db_path: &Path,
         src: &SourceRef,
         state: State,
         now: Timestamp,
         immutable: bool,
     ) -> rusqlite::Result<(ReadBatch, State)> {
-        let conn = open_read_only(&src.path, immutable)?;
+        let conn = open_read_only(db_path, immutable)?;
         conn.busy_timeout(self.busy_timeout)?;
         let tx = conn.unchecked_transaction()?;
         let mut reader = Reader {

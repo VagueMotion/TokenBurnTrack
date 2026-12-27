@@ -15,6 +15,13 @@ pub struct CollectorConfig {
     pub data_dir: Option<PathBuf>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub raw_json_retention_days: Option<u32>,
+    pub check_for_updates: bool,
+    pub collect_while_closed: bool,
+    pub minimize_to_tray: bool,
+    pub update_prices_daily: bool,
+    pub update_prices_for_new_models: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub server_sync_interval_minutes: Option<u32>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub generic_jsonl: Vec<toml::Value>,
 }
@@ -27,6 +34,12 @@ impl Default for CollectorConfig {
             data_dir: None,
             raw_json_retention_days: None,
             generic_jsonl: Vec::new(),
+            check_for_updates: true,
+            collect_while_closed: false,
+            minimize_to_tray: false,
+            update_prices_daily: false,
+            update_prices_for_new_models: true,
+            server_sync_interval_minutes: None,
         }
     }
 }
@@ -169,6 +182,12 @@ glob = "*.jsonl"
             data_dir: Some(dir.path().join("data")),
             raw_json_retention_days: Some(7),
             generic_jsonl: vec![toml::Value::Table(generic)],
+            check_for_updates: false,
+            collect_while_closed: true,
+            minimize_to_tray: true,
+            update_prices_daily: true,
+            update_prices_for_new_models: true,
+            server_sync_interval_minutes: Some(30),
         };
         cfg.save(&path).unwrap();
         assert_eq!(CollectorConfig::load(&path).unwrap(), cfg);
@@ -177,6 +196,7 @@ glob = "*.jsonl"
         CollectorConfig::default().save(&path).unwrap();
         let text = std::fs::read_to_string(&path).unwrap();
         assert!(!text.contains("generic_jsonl") && !text.contains("data_dir"));
+        assert!(!text.contains("server_sync_interval_minutes"));
         assert_eq!(
             CollectorConfig::load(&path).unwrap(),
             CollectorConfig::default()

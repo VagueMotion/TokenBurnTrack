@@ -20,14 +20,14 @@ use crate::data;
 use crate::export::{Dataset, Format};
 use crate::ui::{self, Col};
 
-fn label(text: impl Into<SharedString>, cx: &gpui::App) -> impl IntoElement {
+pub(super) fn label(text: impl Into<SharedString>, cx: &gpui::App) -> impl IntoElement {
     div()
         .text_xs()
         .text_color(cx.theme().muted_foreground)
         .child(text.into())
 }
 
-fn field(
+pub(super) fn field(
     title: &'static str,
     input: &Entity<InputState>,
     width: f32,
@@ -62,11 +62,19 @@ fn source_tag(source: PriceSource) -> impl IntoElement {
 impl SettingsPage {
     pub(super) fn render_page(&self, cx: &mut Context<Self>) -> AnyElement {
         let body = match self.tab {
-            Tab::Prices => self.render_prices(cx),
-            Tab::Import => self.render_import(cx),
+            Tab::Prices => v_flex()
+                .gap_4()
+                .child(self.render_import(cx))
+                .child(self.render_prices(cx))
+                .into_any_element(),
             Tab::General => self.render_general(cx),
-            Tab::Adapters => self.render_generic(cx),
-            Tab::Export => self.render_export(cx),
+            Tab::Harnesses => self.harnesses.clone().into_any_element(),
+            Tab::ImportExport => v_flex()
+                .gap_4()
+                .child(self.render_generic(cx))
+                .child(self.render_export(cx))
+                .into_any_element(),
+            Tab::Synchronization => self.render_sync(cx),
             Tab::About => self.render_about(cx),
         };
         v_flex()
@@ -595,10 +603,12 @@ impl SettingsPage {
         let mut card = ui::card("Import prices from LiteLLM", cx)
             .child(ui::muted_text(
                 "Downloads model_prices_and_context_window.json from the LiteLLM repository \
-                 only when you click. Changed prices close the current imported row now and \
-                 open a new one, so past usage keeps its cost. User and bundled rows are never touched.",
+                 when you click, or automatically with the options below. Changed prices close the \
+                 current imported row now and open a new one, so past usage keeps its cost. \
+                 User and bundled rows are never touched.",
                 cx,
             ))
+            .child(self.render_auto_prices(cx))
             .child(
                 h_flex()
                     .gap_2()
@@ -688,6 +698,63 @@ impl SettingsPage {
         card.into_any_element()
     }
 
+    fn render_auto_prices(&self, cx: &mut Context<Self>) -> AnyElement {
+        let config = self.config.loaded.as_ref().ok();
+        let disabled = !self.editable();
+        let error = self.price_updates.read(cx).error().map(str::to_owned);
+        let danger = cx.theme().danger;
+        v_flex()
+            .gap_2()
+            .child(
+                div().debug_selector(|| "auto-prices-daily".into()).child(
+                    Checkbox::new("auto-prices-daily")
+                        .checked(config.is_some_and(|c| c.update_prices_daily))
+                        .disabled(disabled)
+                        .label("Update all prices once a day")
+                        .on_click(cx.listener(|this, checked: &bool, _, cx| {
+                            let on = *checked;
+                            this.set_auto_prices(|c| c.update_prices_daily = on, cx);
+                        })),
+                ),
+            )
+            .child(ui::muted_text(
+                "Imports every LiteLLM price without a preview. Imported prices are used \
+                 instead of the bundled ones.",
+                cx,
+            ))
+            .child(
+                div()
+                    .debug_selector(|| "auto-prices-new-models".into())
+                    .child(
+                        Checkbox::new("auto-prices-new-models")
+                            .checked(config.is_some_and(|c| c.update_prices_for_new_models))
+                            .disabled(disabled)
+                            .label("Get prices when a new model has none")
+                            .on_click(cx.listener(|this, checked: &bool, _, cx| {
+                                let on = *checked;
+                                this.set_auto_prices(|c| c.update_prices_for_new_models = on, cx);
+                            })),
+                    ),
+            )
+            .child(ui::muted_text(
+                "Imports only the models without a price. Their past calls are priced too, \
+                 at today's price.",
+                cx,
+            ))
+            .child(ui::muted_text(
+                "Automatic updates run only while the app is open.",
+                cx,
+            ))
+            .children(error.map(|e| {
+                div()
+                    .debug_selector(|| "auto-prices-error".into())
+                    .text_sm()
+                    .text_color(danger)
+                    .child(e)
+            }))
+            .into_any_element()
+    }
+
     fn render_general(&self, cx: &mut Context<Self>) -> AnyElement {
         let g = &self.general;
         let path = self
@@ -761,6 +828,26 @@ impl SettingsPage {
             )
             .child(retention)
             .child(
+                Checkbox::new("check-updates")
+                    .checked(g.check_updates)
+                    .label("Check GitHub for a new version when the app starts")
+                    .on_click(cx.listener(|this, checked: &bool, _, cx| {
+                        this.general.check_updates = *checked;
+                        cx.notify();
+                    })),
+            )
+            .when(crate::tray::available(), |d| {
+                d.child(
+                    Checkbox::new("minimize-to-tray")
+                        .checked(g.minimize_to_tray)
+                        .label("Keep running in the tray when the window is closed")
+                        .on_click(cx.listener(|this, checked: &bool, _, cx| {
+                            this.general.minimize_to_tray = *checked;
+                            cx.notify();
+                        })),
+                )
+            })
+            .child(
                 v_flex()
                     .gap_1()
                     .child(label("Data directory override", cx))
@@ -776,28 +863,14 @@ impl SettingsPage {
                 d.child(
                     v_flex()
                         .gap_1()
-                        .child(label("Collect while closed", cx))
                         .child(
-                            h_flex()
-                                .gap_2()
-                                .child(
-                                    Button::new("autostart-on")
-                                        .small()
-                                        .outline()
-                                        .label("Turn on")
-                                        .on_click(cx.listener(|this, _, window, cx| {
-                                            this.set_autostart(true, window, cx)
-                                        })),
-                                )
-                                .child(
-                                    Button::new("autostart-off")
-                                        .small()
-                                        .outline()
-                                        .label("Turn off")
-                                        .on_click(cx.listener(|this, _, window, cx| {
-                                            this.set_autostart(false, window, cx)
-                                        })),
-                                ),
+                            Checkbox::new("collect-while-closed")
+                                .checked(g.collect_while_closed)
+                                .disabled(g.autostart_pending)
+                                .label("Collect while closed")
+                                .on_click(cx.listener(|this, checked: &bool, window, cx| {
+                                    this.set_autostart(*checked, window, cx)
+                                })),
                         )
                         .child(ui::muted_text(
                             "Starts tbt-daemon now and at every login through the desktop's background permission, so syncs continue while the app is closed.",
@@ -1007,7 +1080,7 @@ impl SettingsPage {
         ui::card(about::APP_NAME, cx)
             .child(ui::muted_text(
                 "Tracks the token usage and cost of AI coding agents from their local logs. \
-                 Everything stays on this machine.",
+                 Your usage data stays on this machine unless you connect a sync server.",
                 cx,
             ))
             .child(

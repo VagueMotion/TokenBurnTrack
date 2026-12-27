@@ -67,6 +67,26 @@ const FIXTURE_SETS: &[FixtureSet] = &[
         split_jsonl: false,
     },
     FixtureSet {
+        adapter: openclaw,
+        root: "openclaw/2026.11.12/state",
+        split_jsonl: false,
+    },
+    FixtureSet {
+        adapter: hermes_agent,
+        root: "hermes_agent/2026.12.1/home",
+        split_jsonl: false,
+    },
+    FixtureSet {
+        adapter: oh_my_pi,
+        root: "oh_my_pi/19.4.0/sessions",
+        split_jsonl: true,
+    },
+    FixtureSet {
+        adapter: trae_cli,
+        root: "trae_cli/0.200.19/sessions",
+        split_jsonl: true,
+    },
+    FixtureSet {
         adapter: cursor,
         root: "cursor/3.31.15/User/globalStorage",
         split_jsonl: false,
@@ -103,6 +123,22 @@ fn goose() -> Arc<dyn HarnessAdapter> {
 
 fn deepseek_harness() -> Arc<dyn HarnessAdapter> {
     Arc::new(tbt_adapters::DeepSeekHarnessAdapter::new())
+}
+
+fn openclaw() -> Arc<dyn HarnessAdapter> {
+    Arc::new(tbt_adapters::OpenClawAdapter::new())
+}
+
+fn hermes_agent() -> Arc<dyn HarnessAdapter> {
+    Arc::new(tbt_adapters::HermesAgentAdapter::new())
+}
+
+fn oh_my_pi() -> Arc<dyn HarnessAdapter> {
+    Arc::new(tbt_adapters::OhMyPiAdapter::new())
+}
+
+fn trae_cli() -> Arc<dyn HarnessAdapter> {
+    Arc::new(tbt_adapters::TraeCliAdapter::new())
 }
 
 fn cursor() -> Arc<dyn HarnessAdapter> {
@@ -289,8 +325,12 @@ fn reference_matches_golden_counts() {
             ("deepseek_harness", 9),
             ("gemini_cli", 12),
             ("goose", 7),
+            ("hermes_agent", 7),
             ("lmstudio", 4),
+            ("oh_my_pi", 7),
+            ("openclaw", 6),
             ("opencode", 33),
+            ("trae_cli", 6),
             ("zed", 4),
         ]
         .into_iter()

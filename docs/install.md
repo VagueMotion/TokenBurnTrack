@@ -1,4 +1,4 @@
-# Building, installing and development
+# Building and installing
 
 ## Build from source
 
@@ -108,27 +108,59 @@ flatpak-builder --user --install --force-clean build-dir packaging/flatpak/io.Va
 flatpak run io.VagueMotion.TokenBurnTrack
 ```
 
-The sandbox can read `~/.claude`, `~/.codex`, `~/.copilot/session-state`, `~/.gemini`, `~/.grok`, `~/.lmstudio/conversations`, `~/.pi/agent/sessions`, `~/.dsh/sessions` and Zed's `threads` folder (`~/.local/share/zed/threads`, or
-`~/.var/app/dev.zed.Zed/data/zed/threads` for the Zed Flatpak), and can read and write
-`~/.local/share/opencode` and `~/.local/share/goose/sessions` (SQLite needs to create the
-`-shm` file of a database in WAL mode). Config and data stay in the usual host locations (`~/.config/tokenburntrack`,
-`~/.local/share/tokenburntrack`), so the Flatpak and a host-installed `tbt-daemon` share
-one database and one collector lock. If `~/.lmstudio-home-pointer` points LM Studio somewhere
-else, grant that folder too: `flatpak override --user --filesystem=<path>/conversations:ro
-io.VagueMotion.TokenBurnTrack`.
+The sandbox can read:
+
+- `~/.claude`, `~/.codex`, `~/.grok`
+- `~/.copilot/session-state`
+- `~/.config/Cursor/User`
+- `~/.lmstudio/conversations`
+- `~/.pi/agent/sessions`, `~/.omp/agent/sessions`
+- `~/.trae/cli/sessions`, `~/.trae/cli/archived_sessions`
+- `~/.dsh/sessions`
+- `~/.local/share/zed/threads`, or `~/.var/app/dev.zed.Zed/data/zed/threads` for the Zed Flatpak
+
+It can read and write these, because SQLite needs to create the `-shm` file of a database in
+WAL mode:
+
+- `~/.gemini`, `~/.openclaw/agents`, `~/.hermes`
+- `~/.local/share/opencode`, `~/.local/share/goose/sessions`
+
+Config and data stay in the usual host locations (`~/.config/tokenburntrack`,
+`~/.local/share/tokenburntrack`), so the Flatpak and a host-installed `tbt-daemon` share one
+database and one collector lock.
+
+If `~/.lmstudio-home-pointer` points LM Studio somewhere else, grant that folder too:
+
+```sh
+flatpak override --user --filesystem=<path>/conversations:ro io.VagueMotion.TokenBurnTrack
+```
 
 Roots outside those directories (custom roots, `[[generic_jsonl]]` paths, a
-`CLAUDE_CONFIG_DIR` elsewhere) are not visible until you grant them. The Harnesses page
+`CLAUDE_CONFIG_DIR` elsewhere) are not visible until you grant them. *Settings → Harnesses*
 shows the command:
 
 ```sh
 flatpak override --user --filesystem=/path/to/logs:ro io.VagueMotion.TokenBurnTrack
 ```
 
+Projects are grouped by git repository, but the sandbox cannot see your repositories by
+default, so worktrees and subfolders are listed as separate projects. To group them, give
+the app read access to all your files:
+
+```sh
+flatpak override --user --filesystem=host:ro io.VagueMotion.TokenBurnTrack
+```
+
+To allow less, use `--filesystem=<folder>:ro` instead. The folders you grant must cover
+both the repositories and their worktrees; repeat the option for more than one folder.
+Then restart the app. If *Collect while closed* is on, log out and back in instead, because
+a running `tbt-daemon` keeps its old sandbox. Projects are regrouped the next time
+the logs are read.
+
 `tbt-daemon install` does not work inside the sandbox. To collect while the app is
 closed, turn on *Settings → General → Collect while closed*: it asks the desktop's
 background portal to start `tbt-daemon` at login, starts it right away in its own
-sandbox (so it outlives the app window), and it then syncs every
+sandbox (so it outlives the app window), and it then reads the logs every
 `sync_interval_minutes`.
 
 ## Linux (AppImage)
@@ -188,67 +220,4 @@ A run that finds the collector lock taken (the app is ingesting) prints a messag
 exits 0. A long-running `tbt-daemon` that finds another one already running for the
 same data directory (`daemon.lock` taken) exits 0 too. The app and a long-running
 `tbt-daemon` re-read `config.toml` before each run, so saved settings apply on the next
-sync (a `data_dir` change needs a restart).
-
-## Development
-
-```sh
-scripts/check.sh                  # fmt --check, clippy -D warnings, tests for the workspace
-scripts/check.sh tbt-daemon       # the same for one or more crates
-scripts/cargo test -p tbt-adapters
-```
-
-- Adapter fixtures are real, anonymized harness logs in
-  `tests/fixtures/<harness>/<version>/`, with golden outputs; see
-  [`tests/fixtures/README.md`](../tests/fixtures/README.md). A format change in a harness
-  means adding a fixture for the new version and fixing the parser.
-- `scripts/anonymize.py` turns real logs (JSONL, JSON, SQLite) into fixtures: IDs,
-  paths, branches and all free text are replaced consistently, while structure, token
-  counts, timestamps and model IDs are kept. Grep its output for your home path and user
-  name before committing.
-- Packaging templates live in [`packaging/`](../packaging) and are embedded into
-  `tbt-daemon` at build time, so `tbt-daemon install` always writes what is in the repo.
-
-### Performance harnesses
-
-Release builds; `<D>` is a scratch directory.
-
-```sh
-# build a synthetic 1M-event DB through the real write path and time the read queries
-scripts/cargo run --release -p tbt-store --example perf -- --events 1000000 --dir <D>
-#   --regen (rebuild), --runs N (warm runs per query), --seed N, --gen-only, --no-open
-
-# time collector runs on a copy of it: first run, nothing changed, append, raw JSON retention
-scripts/cargo run --release -p tbt-collector --example perf_ingest -- --dir <D>
-#   --files N (synthetic Claude Code files, default 300), --append N (default 20)
-
-# time the sessions page's background load, sort and search
-scripts/cargo run --release -p tbt-app --example perf_sessions -- <D>/tbt.sqlite
-```
-
-### Release packages
-
-Each script writes to `dist/`. GPUI compiles its shaders with platform tools (`fxc.exe`
-on Windows, the Metal compiler on macOS), so Windows and macOS packages must be built on
-those systems.
-
-| Package | Command | Needs |
-|---|---|---|
-| AppImage | `scripts/build-appimage.sh` | podman; builds in `ubuntu:22.04` (glibc 2.35) so the result runs on older distributions. `--host` builds with the local toolchain instead. Wayland only |
-| Windows exe | `powershell scripts\build-windows.ps1`; writes `TokenBurnTrack-<version>-windows-x64.exe` and `tbt-daemon-<version>-windows-x64.exe` | rustup, Visual Studio Build Tools (C++ workload) and the Windows SDK |
-| macOS dmg | `scripts/build-macos.sh` | rustup and Xcode; produces a universal `TokenBurnTrack.app`, ad-hoc signed unless `CODESIGN_IDENTITY` is set. Set `NOTARY_PROFILE` to an `xcrun notarytool store-credentials` profile to also notarize and staple the dmg; without it, Gatekeeper blocks the dmg on other Macs |
-
-Pushing a `v*` tag runs `.forgejo/workflows/release.yml`, which builds the Flatpak
-bundle and the AppImage on a Linux runner with the `docker` label and attaches them to
-the tag's release (a prerelease if the tag contains `-`). `flatpak-builder` needs
-privileged containers, so set `container.privileged: true` in that runner's config.
-Windows and macOS packages are not built there; build them with the scripts above and
-attach them by hand.
-
-On GitHub, pushing to the `stable` branch runs `.github/workflows/release.yml` instead.
-It fails at once if the `Cargo.toml` version is already tagged, otherwise it builds all
-four packages on GitHub-hosted runners, tags the pushed commit `v<version>` and attaches
-the packages to that GitHub release (a prerelease if the version contains `-`). The
-macOS dmg is ad-hoc signed there. For a non-prerelease the workflow then commits the new
-version's README download links to `master`. Forgejo ignores `.github/workflows` while
-`.forgejo/workflows` exists.
+run (a `data_dir` change needs a restart).

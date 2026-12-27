@@ -189,6 +189,33 @@ Format notes:
 - No legacy per-message JSON on this machine: `storage/` holds only
   `session_diff/*.json` and a `migration` marker.
 
+## OpenCode 2.x (`opencode/2.4.3/opencode.db`)
+
+SQLite copy harvested 2026-12-03 from OpenCode 2.4.3, trimmed to 3 sessions,
+credentials, `kv` and instruction blobs emptied, VACUUMed (page size 1024), 233 KB.
+Latest migration `20261123115523_space`.
+
+| Session (`version`) | Scenario |
+|---|---|
+| `ses_dce28865affe…` (`1.19.6`) | written before the upgrade: in `session`/`message`/`part` and mirrored in `session_v2`/`session_message` with the same ids |
+| `ses_dce25f5a4ffe…` (`2.4.3`) | only in the v2 tables: 9 assistant messages, tool and reasoning parts |
+| `ses_dc2aaa1e3ffe…` (`2.4.3`) | only in the v2 tables: 18 assistant messages, 5 user prompts across both v2 sessions |
+
+Format notes:
+
+- From 2.x new sessions are written only to `session_v2`, `session_message` and
+  `session_part`; the old tables stop growing. Messages written before the upgrade
+  are copied into `session_message` with their old id.
+- `session_message.type`: `assistant`, `user`, `system`, `idle`. Assistant `data`:
+  `model{id, providerID, variant}`, `tokens` (same shape as 1.x), `cost`,
+  `time{created, completed}`, `finish`, optional `error{type, message}`, `content`
+  (inline parts for copied messages, empty for new ones). User `data.text` holds the
+  prompt.
+- `session_part` has no id: key is `(message_id, ordinal)`. `data.type` is `text`,
+  `reasoning` or `tool`; tools have `name` instead of `tool`.
+- `session_v2` token counters are higher than the sum of its messages (usage not
+  stored as a message), so they can't be used as a check.
+
 ## Gemini CLI (`gemini_cli/`)
 
 Synthetic, built from upstream source. See `gemini_cli/README.md`.
@@ -235,7 +262,7 @@ Format notes:
 
 ## Grok Build (`grok_build/`)
 
-Synthetic, built from upstream source. See `grok_build/README.md`.
+`1.0.45/` is synthetic, built from upstream source; `2.0.15/` is real, anonymized. See `grok_build/README.md`.
 
 ## Antigravity (`antigravity/1.1.17/{antigravity,antigravity-cli}/conversations/<id>.db`)
 
@@ -404,6 +431,69 @@ Format notes:
   `<session>:<turn>:<step>`, attempts `<session>:<turn>:<step>:attempt:<n>` and compactions
   `<session>:compaction:<id>`, so a migrated log does not count twice.
 
+## OpenClaw (`openclaw/2026.11.12/state/agents/<agent>/agent/openclaw-agent.sqlite`)
+
+Synthetic: no real sessions were available. `openclaw/gen_db.py` (Python 3.14+, for
+`compression.zstd`) writes the databases with the `session_nodes`, `session_windows` and
+`transcript_events` columns the adapter reads, following `src/state/openclaw-agent-schema.sql`
+in the OpenClaw repository (2026.11.12, agent schema 45).
+
+| Agent / session | Scenario |
+|---|---|
+| `main` / `…1c01` | `anthropic` / `claude-sonnet-4-5`: a reply with 5-minute and 1-hour cache writes, a zstd-compressed reply with reasoning, a reply with `usageReport.state: "unavailable"` (skipped), a reply without provider or model (taken from the window), a cold-archived row without a payload (skipped) |
+| `main` / `…1c02` | fork of `…1c01` (`parentSession`, `inheritedThrough`): copies the first replies, then one new reply |
+| `main` / `…1c03` | `openrouter` / `z-ai/glm-4.6` with a `provider-billed` cost, no title |
+| `work` / `…1c04` | agent schema 21 `transcript_events` (no `event_zstd`, no `message_role`) |
+
+Format notes:
+
+- Location: `$OPENCLAW_STATE_DIR` (default `~/.openclaw`), then
+  `agents/<agent id>/agent/openclaw-agent.sqlite`. WAL journal mode.
+- `transcript_events(session_id, seq, event_json, created_at, event_zstd, message_role, …)`
+  holds one transcript event per row. The event is in `event_json`, or zstd-compressed in
+  `event_zstd`; both are `NULL` once the transcript moved to cold storage
+  (`sessions/cold/<sha256>.jsonl.zst`, not read). `created_at` is in ms.
+- The first event is the header (`type: "session"`, `id`, `timestamp`, `cwd`, and on a
+  fork `parentSession` and `inheritedThrough`). Messages are
+  `{type: "message", id, parentId, timestamp, message: {role, provider, model, usage,
+  timestamp}}`; `id` is a UUID that a fork keeps on the events it copies. `usage` has
+  `input` (without cache), `output`, `cacheRead`, `cacheWrite` (with the `cacheWrite1h`
+  subset), `reasoningTokens` and `cost` (`totalOrigin: "provider-billed"` when the provider
+  reported it, otherwise OpenClaw's estimate).
+- `session_windows` has one row per transcript: `previous_session_id` and `reason`
+  (`fork`, `reset`, `compaction`, …), `display_name`, `model_provider`, `model`.
+- The adapter keeps the last `seq` per session in its cursor and keys usage by the event
+  `id`. On a fork it skips events dated at or before the header, which are the copies.
+
+## Hermes Agent (`hermes_agent/2026.12.1/home/`)
+
+Synthetic: no real sessions were available. `hermes_agent/gen_db.py` writes `state.db` and
+`profiles/work/state.db` with the `sessions` and `session_model_usage` tables from
+`persistence/sqlite/_schema_ddl.py` in the Hermes Agent repository (main on 2026-12-01,
+schema 33).
+
+| Database / session | Scenario |
+|---|---|
+| `state.db` / `…a1b2c3` | `claude-sonnet-4-5` via `anthropic`, then `gpt-5.1-codex` via `openai-codex` after a model switch; a `title_generation` call through `openrouter`; a `vision` row with no tokens (skipped) |
+| `state.db` / `…d4e5f6` | subagent (`source: subagent`, `_delegate_from` in `model_config`) on `deepseek-chat` |
+| `state.db` / `…0a1b2c` | compression continuation of `…a1b2c3` on `lmstudio` (not linked as a subagent) |
+| `state.db` / `…9f8e7d` | usage row without `last_seen` or model (timed at the session's `last_activity_at`) |
+| `profiles/work/state.db` / `…c3d4e5` | gateway session on `nous` / `moonshotai/kimi-k2` |
+
+Format notes:
+
+- Location: `$HERMES_HOME` (default `~/.hermes`, Windows `%LOCALAPPDATA%\hermes`), with
+  one `state.db` per profile under `profiles/<name>/`. WAL journal mode.
+- `session_model_usage` holds a running total per `(session_id, model, billing_provider,
+  billing_base_url, billing_mode, task)`; every API call adds to it. `task` is `''` for the
+  main loop and names auxiliary calls. `input_tokens` is already without cache;
+  `reasoning_tokens` is part of `output_tokens`. `first_seen` and `last_seen` are Unix
+  seconds.
+- `sessions` gives `source`, `parent_session_id`, `model_config` (JSON), `title`, `cwd`,
+  `git_branch`, `started_at`, `ended_at` and `last_activity_at`. Its own token columns
+  leave out auxiliary calls and are not read.
+- The adapter keeps each row's last total in its cursor and emits the growth since then.
+
 ## Database snapshots (`db/`)
 
 - `db/wave2/tbt.db`: a TokenBurnTrack database written by the Wave 2 code (`wave2-done` tag,
@@ -415,3 +505,11 @@ Format notes:
 ## pi (`pi/`)
 
 Synthetic, built from upstream docs and source. See `pi/README.md`.
+
+## oh-my-pi (`oh_my_pi/`)
+
+Synthetic, built from upstream source. See `oh_my_pi/README.md`.
+
+## TRAE CLI (`trae_cli/`)
+
+Synthetic, built from other readers' notes on TRAE CLI 2.x. See `trae_cli/README.md`.

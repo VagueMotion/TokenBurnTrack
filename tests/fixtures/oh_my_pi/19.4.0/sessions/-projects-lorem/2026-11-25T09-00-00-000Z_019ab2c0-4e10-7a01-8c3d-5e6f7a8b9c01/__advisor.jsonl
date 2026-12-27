@@ -1,0 +1,3 @@
+{"type":"title","v":1,"title":"Advisor","source":"auto","updatedAt":"2026-11-25T09:01:45.000Z","pad":"                        "}
+{"type":"session","version":3,"id":"019ab2c4-2a00-7d04-9f60-8b9c0d1e2f04","timestamp":"2026-11-25T09:01:45.000Z","cwd":"/home/user/projects/lorem"}
+{"type":"message","id":"d1000001","parentId":null,"timestamp":"2026-11-25T09:01:50.000Z","message":{"role":"assistant","content":[{"type":"text","text":"Lorem ipsum."}],"api":"google-generative-ai","provider":"google","model":"gemini-2.5-flash","usage":{"input":4100,"output":220,"cacheRead":0,"cacheWrite":0,"totalTokens":4320,"reasoningTokens":96,"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0.00178}},"stopReason":"stop","timestamp":1795597310000}}

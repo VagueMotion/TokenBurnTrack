@@ -14,6 +14,7 @@ use crate::models::known_provider;
 
 const USAGE_FILE: &str = "usage.json";
 const SUMMARY_FILE: &str = "summary.json";
+const META_FILE: &str = "meta.json";
 const CWD_FILE: &str = ".cwd";
 const UNKNOWN_MODEL: &str = "unknown";
 const COST_TICK_SCALE: u32 = 10;
@@ -28,13 +29,17 @@ impl GrokBuildAdapter {
 }
 
 pub fn default_roots_from(grok_home: Option<OsString>, home: Option<PathBuf>) -> Vec<PathBuf> {
-    match grok_home.filter(|d| !d.is_empty()) {
-        Some(dir) => vec![PathBuf::from(dir).join("sessions")],
-        None => home
-            .map(|h| h.join(".grok").join("sessions"))
-            .into_iter()
-            .collect(),
-    }
+    let dir = match grok_home.filter(|d| !d.is_empty()) {
+        Some(dir) => PathBuf::from(dir),
+        None => match home {
+            Some(h) => h.join(".grok"),
+            None => return Vec::new(),
+        },
+    };
+    vec![
+        dir.join("sessions"),
+        dir.join("agent-host").join("sessions"),
+    ]
 }
 
 impl HarnessAdapter for GrokBuildAdapter {
@@ -72,7 +77,8 @@ impl HarnessAdapter for GrokBuildAdapter {
         let size = meta.len();
         let mtime = modified(&src.path);
         let session_dir = src.path.parent().unwrap_or(Path::new(""));
-        let summary_mtime = modified(&session_dir.join(SUMMARY_FILE));
+        let summary_mtime = modified(&session_dir.join(SUMMARY_FILE))
+            .or_else(|| modified(&session_dir.join(META_FILE)));
         if state.size == size
             && state.mtime.is_some()
             && state.mtime == mtime
@@ -105,7 +111,8 @@ impl HarnessAdapter for GrokBuildAdapter {
             }
         };
 
-        let summary = read_summary(session_dir, src, &mut batch.warnings);
+        let summary = read_summary(session_dir, src, &mut batch.warnings)
+            .or_else(|| read_meta(session_dir, src, &mut batch.warnings));
         if summary
             .as_ref()
             .and_then(|s| s.session_kind.as_deref())
@@ -374,6 +381,43 @@ fn read_summary(dir: &Path, src: &SourceRef, warnings: &mut Vec<ParseWarning>) -
     }
 }
 
+#[derive(Debug, Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct Meta {
+    session_id: Option<String>,
+    title: Option<String>,
+    workspace_paths: Vec<String>,
+    created_at_ms: Option<i64>,
+    updated_at_ms: Option<i64>,
+}
+
+impl From<Meta> for Summary {
+    fn from(meta: Meta) -> Summary {
+        let ts = |ms: Option<i64>| ms.and_then(|ms| Timestamp::from_millisecond(ms).ok());
+        Summary {
+            info: Info {
+                id: meta.session_id,
+                cwd: meta.workspace_paths.into_iter().next(),
+            },
+            generated_title: meta.title,
+            created_at: ts(meta.created_at_ms),
+            updated_at: ts(meta.updated_at_ms),
+            ..Summary::default()
+        }
+    }
+}
+
+fn read_meta(dir: &Path, src: &SourceRef, warnings: &mut Vec<ParseWarning>) -> Option<Summary> {
+    let bytes = std::fs::read(dir.join(META_FILE)).ok()?;
+    match serde_json::from_slice::<Meta>(&bytes) {
+        Ok(meta) => Some(meta.into()),
+        Err(e) => {
+            warnings.push(warning(src, format!("invalid {META_FILE}: {e}")));
+            None
+        }
+    }
+}
+
 fn cwd_of_group(group: &Path) -> Option<String> {
     if let Ok(text) = std::fs::read_to_string(group.join(CWD_FILE)) {
         let text = text.trim_end_matches(['\n', '\r']);
@@ -429,11 +473,17 @@ mod tests {
     fn default_roots_prefer_grok_home() {
         assert_eq!(
             default_roots_from(Some("/g".into()), Some("/h".into())),
-            [PathBuf::from("/g/sessions")]
+            [
+                PathBuf::from("/g/sessions"),
+                PathBuf::from("/g/agent-host/sessions")
+            ]
         );
         assert_eq!(
             default_roots_from(Some("".into()), Some("/h".into())),
-            [PathBuf::from("/h/.grok/sessions")]
+            [
+                PathBuf::from("/h/.grok/sessions"),
+                PathBuf::from("/h/.grok/agent-host/sessions")
+            ]
         );
         assert!(default_roots_from(None, None).is_empty());
     }

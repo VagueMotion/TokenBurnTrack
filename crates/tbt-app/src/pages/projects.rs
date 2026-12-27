@@ -1,15 +1,17 @@
 use std::cmp::Ordering;
 use std::collections::HashSet;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, Context, Entity, IntoElement, ParentElement, Render, Styled, Subscription, Task,
-    Window, div, prelude::*, px,
+    AnyElement, App, ClipboardItem, Context, Entity, IntoElement, ParentElement, Render, Styled,
+    Subscription, Task, Window, div, prelude::*, px,
 };
-use gpui_component::{ActiveTheme, StyledExt, h_flex, v_flex};
-use jiff::Timestamp;
+use gpui_component::tooltip::Tooltip;
+use gpui_component::{ActiveTheme, Icon, IconName, StyledExt, h_flex, v_flex};
 use jiff::tz::TimeZone;
-use tbt_core::{Micros, ProjectId};
+use jiff::{SignedDuration, Timestamp};
+use tbt_core::{Micros, ProjectId, TimeRange, sandbox};
 use tbt_store::{BranchStats, ProjectStats, QueryFilter, TokenSums};
 
 use super::{Loadable, spawn_load};
@@ -17,6 +19,7 @@ use crate::app_state::{AppState, AppStateEvent, relative_time};
 use crate::charts::format::{fmt_count, fmt_micros, fmt_pct, fmt_tokens, micros_to_usd};
 use crate::charts::time::time_zone;
 use crate::data::{self, DataSource, NO_DATA_MESSAGE};
+use crate::pages::dashboard::Metric;
 use crate::palette::categorical;
 use crate::ui::{self, Col};
 
@@ -111,6 +114,7 @@ pub struct TopProject {
     pub index: usize,
     pub label: String,
     pub cost: Micros,
+    pub tokens: u64,
     pub fraction: f64,
 }
 
@@ -119,24 +123,37 @@ pub struct TopProjects {
     pub bars: Vec<TopProject>,
     pub rest_count: usize,
     pub rest_cost: Micros,
+    pub rest_tokens: u64,
 }
 
-pub fn top_by_cost(projects: &[ProjectStats], n: usize) -> TopProjects {
-    let order = sort_projects(projects, ProjectSort::Cost, true);
+fn metric_value(p: &ProjectStats, metric: Metric) -> f64 {
+    match metric {
+        Metric::Cost => micros_to_usd(p.cost),
+        Metric::Tokens => p.tokens.total() as f64,
+    }
+}
+
+pub fn top_by(projects: &[ProjectStats], n: usize, metric: Metric) -> TopProjects {
+    let key = match metric {
+        Metric::Cost => ProjectSort::Cost,
+        Metric::Tokens => ProjectSort::Tokens,
+    };
+    let order = sort_projects(projects, key, true);
     let max = order
         .first()
-        .map(|&i| micros_to_usd(projects[i].cost))
+        .map(|&i| metric_value(&projects[i], metric))
         .unwrap_or(0.0);
     let bars = order
         .iter()
         .take(n)
-        .filter(|&&i| projects[i].cost > Micros::ZERO)
+        .filter(|&&i| metric_value(&projects[i], metric) > 0.0)
         .map(|&i| TopProject {
             index: i,
             label: project_label(&projects[i]),
             cost: projects[i].cost,
+            tokens: projects[i].tokens.total(),
             fraction: if max > 0.0 {
-                micros_to_usd(projects[i].cost) / max
+                metric_value(&projects[i], metric) / max
             } else {
                 0.0
             },
@@ -151,6 +168,7 @@ pub fn top_by_cost(projects: &[ProjectStats], n: usize) -> TopProjects {
         bars,
         rest_count: rest.len(),
         rest_cost: rest.iter().map(|p| p.cost).sum(),
+        rest_tokens: rest.iter().map(|p| p.tokens.total()).sum(),
     }
 }
 
@@ -194,8 +212,59 @@ pub fn totals(projects: &[ProjectStats]) -> ProjectTotals {
     )
 }
 
+fn repos_hidden<'a>(
+    projects: impl IntoIterator<Item = &'a Path>,
+    homes: &[PathBuf],
+    exists: impl Fn(&Path) -> bool,
+) -> bool {
+    let in_hidden_home_folder = |path: &Path| {
+        homes.iter().any(|home| {
+            path.strip_prefix(home)
+                .ok()
+                .and_then(|rest| rest.components().next())
+                .is_some_and(|first| first.as_os_str().to_string_lossy().starts_with('.'))
+        })
+    };
+    let mut missing = false;
+    for path in projects {
+        if in_hidden_home_folder(path) {
+            continue;
+        }
+        if exists(&path.join(".git")) {
+            return false;
+        }
+        missing |= !exists(path);
+    }
+    missing
+}
+
+fn repo_access_command(
+    data: &dyn DataSource,
+    filter: &QueryFilter,
+) -> anyhow::Result<Option<String>> {
+    if sandbox::has_host_access() {
+        return Ok(None);
+    }
+    let all_time = TimeRange::new(
+        Timestamp::UNIX_EPOCH,
+        data::now() + SignedDuration::from_hours(24),
+    );
+    let projects = data.project_stats(&QueryFilter::new(all_time, filter.bucket))?;
+    let home = std::env::home_dir();
+    let canonical_home = home.as_deref().and_then(|h| h.canonicalize().ok());
+    let homes: Vec<PathBuf> = home.into_iter().chain(canonical_home).collect();
+    let paths = projects
+        .iter()
+        .filter_map(|p| p.path.as_deref())
+        .map(Path::new);
+    Ok(repos_hidden(paths, &homes, Path::exists)
+        .then(sandbox::host_override_command)
+        .flatten())
+}
+
 pub struct ProjectsData {
     pub projects: Vec<ProjectStats>,
+    pub repo_access_command: Option<String>,
     pub tz: TimeZone,
     pub no_data: bool,
 }
@@ -206,6 +275,7 @@ impl ProjectsData {
         let no_data = projects.is_empty() && !data.has_data()?;
         Ok(ProjectsData {
             projects,
+            repo_access_command: repo_access_command(data, filter)?,
             tz: time_zone(&filter.time_zone),
             no_data,
         })
@@ -218,6 +288,7 @@ pub struct ProjectsPage {
     state: Loadable<ProjectsData>,
     sort: ProjectSort,
     desc: bool,
+    metric: Metric,
     expanded: HashSet<ProjectId>,
     _load: Task<()>,
     _subscription: Subscription,
@@ -230,14 +301,18 @@ impl ProjectsPage {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let subscription =
-            cx.subscribe(&app_state, |this, _, _: &AppStateEvent, cx| this.reload(cx));
+        let subscription = cx.subscribe(&app_state, |this, _, ev: &AppStateEvent, cx| {
+            if *ev != AppStateEvent::ResolutionChanged {
+                this.reload(cx);
+            }
+        });
         let mut page = ProjectsPage {
             app_state,
             data,
             state: Loadable::Loading,
             sort: ProjectSort::Cost,
             desc: true,
+            metric: Metric::default(),
             expanded: HashSet::new(),
             _load: Task::ready(()),
             _subscription: subscription,
@@ -254,6 +329,15 @@ impl ProjectsPage {
             move || ProjectsData::load(&*data, &filter),
             |this, state, _| this.state = state,
         );
+    }
+
+    pub fn metric(&self) -> Metric {
+        self.metric
+    }
+
+    pub fn set_metric(&mut self, metric: Metric, cx: &mut Context<Self>) {
+        self.metric = metric;
+        cx.notify();
     }
 
     fn sort_by(&mut self, key: ProjectSort, cx: &mut Context<Self>) {
@@ -276,12 +360,19 @@ impl ProjectsPage {
     fn render_top(&self, projects: &[ProjectStats], cx: &Context<Self>) -> AnyElement {
         let t = cx.theme();
         let (fg, muted, track) = (t.foreground, t.muted_foreground, t.border.opacity(0.4));
-        let top = top_by_cost(projects, TOP_N);
-        let title = format!("Top {} projects by cost", top.bars.len().max(1));
+        let metric = self.metric;
+        let top = top_by(projects, TOP_N, metric);
+        let (by, empty) = match metric {
+            Metric::Cost => ("cost", "No priced usage in range"),
+            Metric::Tokens => ("tokens", "No token usage in range"),
+        };
+        let fmt = |cost: Micros, tokens: u64| match metric {
+            Metric::Cost => fmt_micros(cost),
+            Metric::Tokens => fmt_tokens(tokens),
+        };
+        let title = format!("Top {} projects by {by}", top.bars.len().max(1));
         ui::card(title, cx)
-            .when(top.bars.is_empty(), |d| {
-                d.child(ui::muted_text("No priced usage in range", cx))
-            })
+            .when(top.bars.is_empty(), |d| d.child(ui::muted_text(empty, cx)))
             .children(top.bars.iter().map(|b| {
                 let p = &projects[b.index];
                 h_flex()
@@ -310,7 +401,7 @@ impl ProjectsPage {
                             .flex()
                             .justify_end()
                             .text_color(fg)
-                            .child(fmt_micros(b.cost)),
+                            .child(fmt(b.cost, b.tokens)),
                     )
             }))
             .when(top.rest_count > 0, |d| {
@@ -322,9 +413,66 @@ impl ProjectsPage {
                     } else {
                         "projects"
                     },
-                    fmt_micros(top.rest_cost)
+                    fmt(top.rest_cost, top.rest_tokens)
                 )))
             })
+            .into_any_element()
+    }
+
+    fn render_repo_access(&self, command: &str, cx: &Context<Self>) -> AnyElement {
+        let t = cx.theme();
+        let (fg, muted, border) = (t.foreground, t.muted_foreground, t.border);
+        let to_copy = command.to_owned();
+        ui::card("Projects are not grouped by git repository", cx)
+            .child(ui::muted_text(
+                "The Flatpak cannot see your repositories, so worktrees and subfolders are \
+                 listed separately. To group them, run:",
+                cx,
+            ))
+            .child(
+                h_flex()
+                    .gap_2()
+                    .items_center()
+                    .p_2()
+                    .rounded_md()
+                    .border_1()
+                    .border_color(border)
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_xs()
+                            .font_family("monospace")
+                            .text_color(fg)
+                            .child(command.to_owned()),
+                    )
+                    .child(
+                        div()
+                            .id("repo-access-copy")
+                            .tooltip(|window, cx| {
+                                Tooltip::new("Click to copy the command").build(window, cx)
+                            })
+                            .cursor_pointer()
+                            .px_1()
+                            .rounded(px(4.))
+                            .text_color(muted)
+                            .hover(|s| s.text_color(fg))
+                            .on_click(move |_: &gpui::ClickEvent, _: &mut Window, cx: &mut App| {
+                                cx.write_to_clipboard(ClipboardItem::new_string(to_copy.clone()));
+                            })
+                            .child(Icon::new(IconName::Copy).size_3p5()),
+                    ),
+            )
+            .child(ui::muted_text(
+                "This gives the app read access to all your files. To allow less, replace \
+                 \"host\" with a folder that contains both your repositories and their worktrees.",
+                cx,
+            ))
+            .child(ui::muted_text(
+                "Then restart the app or, if \"Collect while closed\" is on, log out and back \
+                 in. Projects are regrouped on the next sync.",
+                cx,
+            ))
             .into_any_element()
     }
 
@@ -522,6 +670,11 @@ impl ProjectsPage {
                 fmt_tokens(sum.tokens.total()),
                 fmt_micros(sum.cost),
             )))
+            .children(
+                d.repo_access_command
+                    .as_deref()
+                    .map(|command| self.render_repo_access(command, cx)),
+            )
             .child(
                 v_flex()
                     .rounded_lg()
@@ -648,7 +801,7 @@ mod tests {
     fn top_by_cost_keeps_rest_and_skips_free_projects() {
         let mut s = sample();
         s.push(project(4, Some("/src/free"), 0, 2, "2026-11-19T10:00:00Z"));
-        let top = top_by_cost(&s, 2);
+        let top = top_by(&s, 2, Metric::Cost);
         assert_eq!(
             top.bars.iter().map(|b| b.index).collect::<Vec<_>>(),
             vec![1, 3]
@@ -659,11 +812,27 @@ mod tests {
         assert_eq!(top.rest_count, 3);
         assert_eq!(top.rest_cost, Micros(6_000_000));
 
-        let all = top_by_cost(&s, 10);
+        let all = top_by(&s, 10, Metric::Cost);
         assert_eq!(all.bars.len(), 4);
         assert_eq!(all.rest_count, 1);
         assert_eq!(all.rest_cost, Micros::ZERO);
-        assert_eq!(top_by_cost(&[], 5), TopProjects::default());
+        assert_eq!(top_by(&[], 5, Metric::Cost), TopProjects::default());
+    }
+
+    #[test]
+    fn top_by_tokens_ranks_by_token_total() {
+        let mut s = sample();
+        s.push(project(4, Some("/src/free"), 0, 2, "2026-11-19T10:00:00Z"));
+        let top = top_by(&s, 2, Metric::Tokens);
+        assert_eq!(
+            top.bars.iter().map(|b| b.index).collect::<Vec<_>>(),
+            vec![2, 0]
+        );
+        assert_eq!(top.bars[0].tokens, 440);
+        assert_eq!(top.bars[0].fraction, 1.0);
+        assert!((top.bars[1].fraction - 110.0 / 440.0).abs() < 1e-9);
+        assert_eq!(top.rest_count, 3);
+        assert_eq!(top.rest_tokens, 66 + 44 + 22);
     }
 
     #[test]
@@ -686,6 +855,35 @@ mod tests {
         assert_eq!(share(Micros(1), Micros(4)), 0.25);
         assert_eq!(share(Micros(1), Micros::ZERO), 0.0);
         assert_eq!(share(Micros(5), Micros(4)), 1.0);
+    }
+
+    fn hidden(projects: &[&str], visible: &[&str]) -> bool {
+        let homes = [PathBuf::from("/home/u"), PathBuf::from("/var/home/u")];
+        repos_hidden(projects.iter().map(Path::new), &homes, |p| {
+            visible.iter().any(|v| Path::new(v) == p)
+        })
+    }
+
+    #[test]
+    fn repos_are_hidden_only_when_a_project_is_missing_and_no_git_is_visible() {
+        assert!(!hidden(&[], &[]));
+        assert!(hidden(&["/home/u/app"], &[]));
+        assert!(hidden(&["/tmp", "/home/u/app"], &["/tmp"]));
+        assert!(!hidden(&["/tmp"], &["/tmp"]));
+        assert!(!hidden(
+            &["/home/u/gone", "/src/app"],
+            &["/src/app", "/src/app/.git"]
+        ));
+    }
+
+    #[test]
+    fn projects_in_hidden_home_folders_do_not_decide_whether_repos_are_hidden() {
+        assert!(!hidden(&["/home/u/.herdr/worktrees/app/x"], &[]));
+        for claude in ["/home/u/.claude", "/var/home/u/.claude"] {
+            let git = format!("{claude}/.git");
+            assert!(hidden(&[claude, "/home/u/app"], &[claude, &git]));
+        }
+        assert!(hidden(&["/srv/.cache/app"], &[]));
     }
 
     #[test]

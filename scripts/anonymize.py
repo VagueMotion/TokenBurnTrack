@@ -53,9 +53,10 @@ KEEP_KEYS = {
     "limit_id", "codex_error_info", "trigger", "via", "priority", "vcs", "icon_color", "strategy",
     "betas", "shell", "platform", "media_type", "promptCacheRequested",
     "identifier", "indexedModelIdentifier", "senderName", "stepIdentifier", "stopReason",
+    "primaryModelId",
 }
 MODEL_REF_KEYS = {"id", "providerID", "variant", "name"}
-ENUMISH_KEYS = {"summary", "reason", "access"}
+ENUMISH_KEYS = {"summary", "reason", "access", "origin"}
 ENUM_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_.:-]{0,40}$")
 TOOL_PARENT_TYPES = {
     "tool_use", "server_tool_use", "mcp_tool_use", "function_call", "custom_tool_call",

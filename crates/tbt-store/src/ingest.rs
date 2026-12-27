@@ -9,7 +9,14 @@ use tbt_core::{
 
 use crate::api::{Result, StoreError};
 use crate::db::{DbTs, MAX_ACTIVE_GAP_SECS, fmt_ts, path_text, to_i64};
+use crate::sync::{drop_pulled_usage, is_copyable, next_event_id, next_message_id};
 use crate::worktree;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Origin {
+    Local,
+    Pulled,
+}
 
 pub(crate) fn ensure_harness(conn: &Connection, id: &str) -> Result<()> {
     conn.prepare_cached(
@@ -43,39 +50,23 @@ fn project_name(path: &str) -> Option<String> {
         .map(str::to_owned)
 }
 
-/// Reads what the worktree resolver needs from the store.
-pub(crate) struct DbLookup<'a>(pub(crate) &'a Connection);
-
-fn strings(conn: &Connection, sql: &str, args: impl rusqlite::Params) -> Result<Vec<String>> {
-    Ok(conn
-        .prepare_cached(sql)?
-        .query_map(args, |r| r.get(0))?
-        .collect::<rusqlite::Result<_>>()?)
+fn repo_resolver(conn: &Connection, roots: Vec<String>) -> Result<worktree::Resolver> {
+    let recorded: Vec<(String, String)> = conn
+        .prepare_cached("SELECT path, main FROM worktree")?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    let projects: Vec<String> = conn
+        .prepare_cached("SELECT path FROM project WHERE id != 0 AND local = 1 ORDER BY path")?
+        .query_map([], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(worktree::Resolver::new(
+        recorded,
+        projects.into_iter().chain(roots).collect::<BTreeSet<_>>(),
+        std::env::home_dir(),
+    ))
 }
 
-impl worktree::Lookup for DbLookup<'_> {
-    fn recorded(&mut self) -> Result<Vec<(String, String)>> {
-        Ok(self
-            .0
-            .prepare_cached("SELECT path, main FROM worktree")?
-            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
-            .collect::<rusqlite::Result<_>>()?)
-    }
-
-    fn named(&mut self, name: &str) -> Result<Vec<String>> {
-        strings(
-            self.0,
-            "SELECT path FROM project WHERE name = ?1 AND id != 0",
-            [name],
-        )
-    }
-
-    fn projects(&mut self) -> Result<Vec<String>> {
-        strings(self.0, "SELECT path FROM project WHERE id != 0", [])
-    }
-}
-
-fn record_worktrees(conn: &Connection, learned: &[(String, String)]) -> Result<()> {
+fn record_roots(conn: &Connection, learned: &BTreeMap<String, String>) -> Result<()> {
     for (path, main) in learned {
         conn.prepare_cached(
             "INSERT INTO worktree(path, main) VALUES (?1, ?2)
@@ -86,44 +77,51 @@ fn record_worktrees(conn: &Connection, learned: &[(String, String)]) -> Result<(
     Ok(())
 }
 
-pub(crate) fn upsert_project(conn: &Connection, path: Option<&str>) -> Result<ProjectId> {
+pub(crate) fn upsert_project(
+    conn: &Connection,
+    path: Option<&str>,
+    origin: Origin,
+) -> Result<ProjectId> {
     let Some(path) = path.filter(|p| !p.is_empty()) else {
         return Ok(ProjectId::NONE);
     };
-    // A stored path was resolved when it was stored, and worktree projects stored
-    // before are folded by `merge_worktree_projects`, so the filesystem is only
-    // checked for new paths.
-    let stored: Option<i64> = conn
-        .prepare_cached("SELECT id FROM project WHERE path = ?1")?
-        .query_row([path], |r| r.get(0))
+    // A stored local path was resolved when it was stored, and projects stored before
+    // are folded by `fold_projects_into_repos`, so the filesystem is only checked for
+    // new or pulled paths.
+    let stored: Option<(i64, bool)> = conn
+        .prepare_cached("SELECT id, local FROM project WHERE path = ?1")?
+        .query_row([path], |r| Ok((r.get(0)?, r.get(1)?)))
         .optional()?;
-    if let Some(id) = stored {
-        return Ok(ProjectId(id));
+    match stored {
+        Some((id, local)) if local || origin == Origin::Pulled => return Ok(ProjectId(id)),
+        None if origin == Origin::Pulled => return insert_project(conn, path, origin),
+        _ => {}
     }
-    let mut resolver = worktree::Resolver::new(DbLookup(conn));
-    let main = resolver.main_checkout(path)?;
-    record_worktrees(conn, &resolver.learned)?;
-    insert_project(conn, main.as_deref().unwrap_or(path))
+    let mut resolver = repo_resolver(conn, Vec::new())?;
+    let root = resolver.repo_root(path);
+    record_roots(conn, &resolver.learned)?;
+    insert_project(conn, root.as_deref().unwrap_or(path), origin)
 }
 
-fn insert_project(conn: &Connection, path: &str) -> Result<ProjectId> {
+fn insert_project(conn: &Connection, path: &str, origin: Origin) -> Result<ProjectId> {
     conn.prepare_cached(
-        "INSERT INTO project(path, name) VALUES (?1, ?2) ON CONFLICT(path) DO NOTHING",
+        "INSERT INTO project(path, name, local) VALUES (?1, ?2, ?3)
+         ON CONFLICT(path) DO UPDATE SET local = 1 WHERE local = 0 AND excluded.local = 1",
     )?
-    .execute(params![path, project_name(path)])?;
+    .execute(params![path, project_name(path), origin == Origin::Local])?;
     let id = conn
         .prepare_cached("SELECT id FROM project WHERE path = ?1")?
         .query_row([path], |r| r.get(0))?;
     Ok(ProjectId(id))
 }
 
-/// Stored worktree projects to fold, found without holding the write lock.
-pub(crate) struct WorktreeMerge {
+/// Stored projects to fold into their repo's project, found without holding the write lock.
+pub(crate) struct RepoFolds {
     folds: Vec<(i64, String, String)>,
-    learned: Vec<(String, String)>,
+    learned: BTreeMap<String, String>,
 }
 
-impl WorktreeMerge {
+impl RepoFolds {
     pub(crate) fn is_empty(&self) -> bool {
         self.folds.is_empty() && self.learned.is_empty()
     }
@@ -131,30 +129,39 @@ impl WorktreeMerge {
 
 /// Resolves every stored project path. This touches the filesystem, so it runs
 /// before the write transaction.
-pub(crate) fn plan_worktree_merge(conn: &Connection) -> Result<WorktreeMerge> {
+pub(crate) fn plan_repo_folds(conn: &Connection) -> Result<RepoFolds> {
     let projects: Vec<(i64, String)> = conn
-        .prepare("SELECT id, path FROM project WHERE id != 0")?
+        .prepare("SELECT id, path FROM project WHERE id != 0 AND local = 1")?
         .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
         .collect::<rusqlite::Result<_>>()?;
-    let mut resolver = worktree::Resolver::new(DbLookup(conn));
+    let roots_of = |resolver: &mut worktree::Resolver| -> Vec<String> {
+        projects
+            .iter()
+            .map(|(_, path)| resolver.repo_root(path).unwrap_or_else(|| path.clone()))
+            .collect()
+    };
+    let known = roots_of(&mut repo_resolver(conn, Vec::new())?);
+    let mut resolver = repo_resolver(conn, known)?;
+    let roots = roots_of(&mut resolver);
+    resolver.match_names(roots);
     let mut folds = Vec::new();
     for (id, path) in projects {
-        if let Some(main) = resolver.main_checkout(&path)? {
-            folds.push((id, path, main));
+        if let Some(root) = resolver.repo_root(&path) {
+            folds.push((id, path, root));
         }
     }
-    Ok(WorktreeMerge {
+    Ok(RepoFolds {
         folds,
         learned: resolver.learned,
     })
 }
 
-/// Folds the planned worktree projects into their main checkout's project.
+/// Folds the planned projects into their repo's project.
 /// Returns how many projects were folded.
-pub(crate) fn apply_worktree_merge(conn: &Connection, plan: &WorktreeMerge) -> Result<usize> {
-    record_worktrees(conn, &plan.learned)?;
+pub(crate) fn apply_repo_folds(conn: &Connection, plan: &RepoFolds) -> Result<usize> {
+    record_roots(conn, &plan.learned)?;
     let mut merged = 0;
-    for (from, path, main) in &plan.folds {
+    for (from, path, root) in &plan.folds {
         // Skip a project that changed since it was resolved.
         let still: Option<i64> = conn
             .prepare_cached("SELECT id FROM project WHERE id = ?1 AND path = ?2")?
@@ -164,7 +171,7 @@ pub(crate) fn apply_worktree_merge(conn: &Connection, plan: &WorktreeMerge) -> R
             continue;
         }
         let from = *from;
-        let to = insert_project(conn, main)?.0;
+        let to = insert_project(conn, root, Origin::Local)?.0;
         if to == from {
             continue;
         }
@@ -219,14 +226,20 @@ pub(crate) fn upsert_session(
     conn: &Connection,
     s: &SessionUpsert,
     project: ProjectId,
+    origin: Origin,
 ) -> Result<SessionId> {
     ensure_harness(conn, s.harness.as_str())?;
+    let local = origin == Origin::Local && !is_placeholder(s);
+    if local {
+        claim_copied_session(conn, s.harness.as_str(), &s.ext_id)?;
+    }
     let id = conn
         .prepare_cached(
             "INSERT INTO session(harness_id, ext_id, project_id, title, git_branch,
-                                 harness_version, started_at, ended_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, COALESCE(?7, ?9), ?8)
+                                 harness_version, started_at, ended_at, local)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, COALESCE(?7, ?9), ?8, ?10)
              ON CONFLICT(harness_id, ext_id) DO UPDATE SET
+               local = max(session.local, excluded.local),
                project_id = CASE WHEN excluded.project_id = 0 THEN session.project_id
                                  ELSE excluded.project_id END,
                title = COALESCE(excluded.title, session.title),
@@ -250,10 +263,32 @@ pub(crate) fn upsert_session(
                 s.started_at.map(DbTs),
                 s.ended_at.map(DbTs),
                 DbTs(Timestamp::now()),
+                local,
             ],
             |r| r.get(0),
         )?;
     Ok(SessionId(id))
+}
+
+fn claim_copied_session(conn: &Connection, harness: &str, ext_id: &str) -> Result<()> {
+    if !is_copyable(harness) {
+        return Ok(());
+    }
+    let pulled: Option<i64> = conn
+        .prepare_cached(
+            "UPDATE session SET local = 1
+             WHERE harness_id = ?1 AND ext_id = ?2 AND local = 0 RETURNING id",
+        )?
+        .query_row([harness, ext_id], |r| r.get(0))
+        .optional()?;
+    match pulled {
+        Some(id) => drop_pulled_usage(conn, id),
+        None => Ok(()),
+    }
+}
+
+fn is_placeholder(s: &SessionUpsert) -> bool {
+    *s == SessionUpsert::new(s.harness.clone(), s.ext_id.as_str())
 }
 
 pub(crate) fn session_id(
@@ -425,39 +460,72 @@ fn session_for(
     ts: Timestamp,
     project: ProjectId,
     branch: Option<&str>,
+    origin: Origin,
 ) -> Result<CachedSession> {
-    if let Some(found) = conn
-        .prepare_cached("SELECT id, project_id FROM session WHERE harness_id = ?1 AND ext_id = ?2")?
+    if let Some((found, local)) = conn
+        .prepare_cached(
+            "SELECT id, project_id, local FROM session WHERE harness_id = ?1 AND ext_id = ?2",
+        )?
         .query_row([harness, ext_id], |r| {
-            Ok(CachedSession {
+            let found = CachedSession {
                 id: r.get(0)?,
                 project: r.get(1)?,
-            })
+            };
+            Ok((found, r.get::<_, bool>(2)?))
         })
         .optional()?
     {
+        if !local && origin == Origin::Local {
+            conn.prepare_cached("UPDATE session SET local = 1 WHERE id = ?1")?
+                .execute([found.id])?;
+        }
         return Ok(found);
     }
     ensure_harness(conn, harness)?;
     let id = conn
         .prepare_cached(
-            "INSERT INTO session(harness_id, ext_id, project_id, git_branch, started_at)
-             VALUES (?1, ?2, ?3, ?4, ?5) RETURNING id",
+            "INSERT INTO session(harness_id, ext_id, project_id, git_branch, started_at, local)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6) RETURNING id",
         )?
-        .query_row(params![harness, ext_id, project.0, branch, DbTs(ts)], |r| {
-            r.get(0)
-        })?;
+        .query_row(
+            params![
+                harness,
+                ext_id,
+                project.0,
+                branch,
+                DbTs(ts),
+                origin == Origin::Local
+            ],
+            |r| r.get(0),
+        )?;
     Ok(CachedSession {
         id,
         project: project.0,
     })
 }
 
+fn copied_session_is_local(conn: &Connection, harness: &str, ext_id: &str) -> Result<bool> {
+    Ok(is_copyable(harness) && session_is_local(conn, harness, ext_id)?)
+}
+
+pub(crate) fn session_is_local(conn: &Connection, harness: &str, ext_id: &str) -> Result<bool> {
+    Ok(conn
+        .prepare_cached("SELECT local FROM session WHERE harness_id = ?1 AND ext_id = ?2")?
+        .query_row([harness, ext_id], |r| r.get(0))
+        .optional()?
+        .unwrap_or(false))
+}
+
 pub(crate) fn insert_events(
     conn: &Connection,
-    source: SourceFileId,
+    source: impl Into<Option<SourceFileId>>,
     events: &[PricedEvent],
 ) -> Result<usize> {
+    let source = source.into();
+    let origin = match source {
+        Some(_) => Origin::Local,
+        None => Origin::Pulled,
+    };
     let mut sessions: HashMap<(&str, &str), CachedSession> = HashMap::new();
     let mut projects: HashMap<&str, ProjectId> = HashMap::new();
     let mut by_session: BTreeMap<i64, SessionAgg> = BTreeMap::new();
@@ -468,23 +536,46 @@ pub(crate) fn insert_events(
     let mut models: BTreeSet<(i64, &str)> = BTreeSet::new();
     let mut inserted = 0;
 
+    if origin == Origin::Local {
+        let read: BTreeSet<(&str, &str)> = events
+            .iter()
+            .map(|e| (e.event.harness.as_str(), e.event.session_ext_id.as_str()))
+            .collect();
+        for (harness, ext_id) in read {
+            claim_copied_session(conn, harness, ext_id)?;
+        }
+    }
+    let mut next_id = next_event_id(conn)?;
+
     let mut insert = conn.prepare_cached(
         "INSERT INTO usage_event(harness_id, dedup_key, session_id, ts, provider, model,
            input_tokens, output_tokens, cache_write_5m_tokens, cache_write_1h_tokens,
            cache_read_tokens, reasoning_tokens, cost_micros, reported_cost_micros, price_id,
-           source_file_id, project_id, raw_json)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)
+           source_file_id, project_id, raw_json, id)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18,
+                 ?19)
          ON CONFLICT(harness_id, dedup_key) DO NOTHING
          RETURNING id",
     )?;
 
+    let mut claim = conn.prepare_cached(
+        "UPDATE usage_event SET source_file_id = ?3, raw_json = COALESCE(raw_json, ?4)
+         WHERE harness_id = ?1 AND dedup_key = ?2 AND source_file_id IS NULL",
+    )?;
+
     for pe in events {
         let e = &pe.event;
+        if origin == Origin::Pulled
+            && (session_holding_dedup_key(conn, e.harness.as_str(), &e.dedup_key)?.is_some()
+                || copied_session_is_local(conn, e.harness.as_str(), &e.session_ext_id)?)
+        {
+            continue;
+        }
         let event_project = match e.project_path.as_deref().filter(|p| !p.is_empty()) {
             Some(p) => match projects.get(p) {
                 Some(id) => Some(*id),
                 None => {
-                    let id = upsert_project(conn, Some(p))?;
+                    let id = upsert_project(conn, Some(p), origin)?;
                     projects.insert(p, id);
                     Some(id)
                 }
@@ -502,6 +593,7 @@ pub(crate) fn insert_events(
                     e.ts,
                     event_project.unwrap_or(ProjectId::NONE),
                     e.git_branch.as_deref(),
+                    origin,
                 )?;
                 sessions.insert(key, s);
                 s
@@ -527,16 +619,26 @@ pub(crate) fn insert_events(
                     pe.cost.0,
                     e.reported_cost.map(|c| Micros::from_usd(c).0),
                     pe.price_id.map(|p| p.0),
-                    source.0,
+                    source.map(|s| s.0),
                     bucket_project,
                     e.raw.as_ref().map(|r| r.get()),
+                    next_id,
                 ],
                 |r| r.get(0),
             )
             .optional()?;
         if new_id.is_none() {
+            if let Some(source) = source {
+                claim.execute(params![
+                    e.harness.as_str(),
+                    e.dedup_key,
+                    source.0,
+                    e.raw.as_ref().map(|r| r.get())
+                ])?;
+            }
             continue;
         }
+        next_id = None;
         inserted += 1;
 
         let agg = by_session.entry(session.id).or_insert_with(|| SessionAgg {
@@ -743,21 +845,37 @@ pub(crate) fn insert_messages(
     conn: &Connection,
     harness: &str,
     messages: &[MessageRecord],
+    origin: Origin,
 ) -> Result<usize> {
     let mut sessions: HashMap<&str, i64> = HashMap::new();
+    if origin == Origin::Local {
+        let read: BTreeSet<&str> = messages.iter().map(|m| m.session_ext_id.as_str()).collect();
+        for ext_id in read {
+            claim_copied_session(conn, harness, ext_id)?;
+        }
+    }
     let mut find_event =
         conn.prepare_cached("SELECT id FROM usage_event WHERE harness_id = ?1 AND dedup_key = ?2")?;
     let mut insert = conn.prepare_cached(
-        "INSERT INTO message(session_id, key, ts, role, kind, tool_name, preview, usage_event_id)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+        "INSERT INTO message(session_id, key, ts, role, kind, tool_name, preview, usage_event_id,
+                             local, id)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
          ON CONFLICT(session_id, key) DO NOTHING",
     )?;
     let mut link = conn.prepare_cached(
         "UPDATE message SET usage_event_id = ?3
          WHERE session_id = ?1 AND key = ?2 AND usage_event_id IS NULL",
     )?;
+    let mut claim = conn.prepare_cached(
+        "UPDATE message SET local = 1, preview = COALESCE(preview, ?3)
+         WHERE session_id = ?1 AND key = ?2 AND local = 0",
+    )?;
+    let mut next_id = next_message_id(conn)?;
     let mut inserted = 0;
     for m in messages {
+        if origin == Origin::Pulled && copied_session_is_local(conn, harness, &m.session_ext_id)? {
+            continue;
+        }
         let session = match sessions.get(m.session_ext_id.as_str()) {
             Some(id) => *id,
             None => {
@@ -768,6 +886,7 @@ pub(crate) fn insert_messages(
                     m.ts,
                     ProjectId::NONE,
                     None,
+                    origin,
                 )?;
                 sessions.insert(&m.session_ext_id, s.id);
                 s.id
@@ -787,11 +906,19 @@ pub(crate) fn insert_messages(
             m.kind.map(|k| k.as_str()),
             m.tool_name,
             m.preview,
-            event
+            event,
+            origin == Origin::Local,
+            next_id
         ])?;
         if n > 0 {
+            next_id = None;
             inserted += 1;
-        } else if let Some(ev) = event {
+            continue;
+        }
+        if origin == Origin::Local {
+            claim.execute(params![session, m.key, m.preview])?;
+        }
+        if let Some(ev) = event {
             link.execute(params![session, m.key, ev])?;
         }
     }

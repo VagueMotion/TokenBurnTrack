@@ -1,5 +1,6 @@
 use std::path::{Path, PathBuf};
 
+use jiff::tz::TimeZone;
 use rusqlite::TransactionBehavior;
 use serde::{Deserialize, Serialize};
 use tbt_core::{
@@ -8,6 +9,7 @@ use tbt_core::{
     TimeRange, Timestamp, TokenCounts, UsageEvent,
 };
 
+use crate::ingest::Origin;
 use crate::{admin, ingest, query, recompute, schema};
 
 pub type Result<T, E = StoreError> = std::result::Result<T, E>;
@@ -31,11 +33,11 @@ pub enum StoreError {
 }
 
 pub struct Store {
-    conn: rusqlite::Connection,
+    pub(crate) conn: rusqlite::Connection,
 }
 
 impl Store {
-    fn writable(&self) -> Result<()> {
+    pub(crate) fn writable(&self) -> Result<()> {
         if self.conn.is_readonly(rusqlite::MAIN_DB)? {
             return Err(StoreError::ReadOnly);
         }
@@ -141,6 +143,26 @@ impl Store {
         admin::update_price(&self.conn, price)
     }
 
+    pub fn replace_prices(
+        &mut self,
+        close: &[(PriceId, Timestamp)],
+        open: &[ModelPrice],
+    ) -> Result<Vec<PriceId>> {
+        self.writable()?;
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        for (id, effective_to) in close {
+            admin::close_price(&tx, *id, *effective_to)?;
+        }
+        let opened = open
+            .iter()
+            .map(|p| admin::insert_price(&tx, p))
+            .collect::<Result<Vec<_>>>()?;
+        tx.commit()?;
+        Ok(opened)
+    }
+
     pub fn seed_prices_if_empty(&mut self, prices: &[ModelPrice]) -> Result<usize> {
         self.writable()?;
         let tx = self
@@ -174,19 +196,19 @@ impl Store {
         recompute::drop_raw_json_older_than(&self.conn, days, now)
     }
 
-    /// Folds projects stored under a git worktree path into the project of the
-    /// main checkout. Returns how many projects were folded.
-    pub fn merge_worktree_projects(&mut self) -> Result<usize> {
+    /// Folds projects stored under a subdirectory or worktree of a git repository
+    /// into the project of the main checkout. Returns how many projects were folded.
+    pub fn fold_projects_into_repos(&mut self) -> Result<usize> {
         self.writable()?;
         // Paths are resolved on the filesystem before the write lock is taken.
-        let plan = ingest::plan_worktree_merge(&self.conn)?;
+        let plan = ingest::plan_repo_folds(&self.conn)?;
         if plan.is_empty() {
             return Ok(0);
         }
         let tx = self
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let merged = ingest::apply_worktree_merge(&tx, &plan)?;
+        let merged = ingest::apply_repo_folds(&tx, &plan)?;
         tx.commit()?;
         Ok(merged)
     }
@@ -201,6 +223,10 @@ impl Store {
         group: BucketGroup,
     ) -> Result<Vec<CostBucket>> {
         query::cost_buckets(&self.conn, filter, group)
+    }
+
+    pub fn type_cost_buckets(&self, filter: &QueryFilter) -> Result<Vec<TypeCostBucket>> {
+        query::type_cost_buckets(&self.conn, filter)
     }
 
     pub fn heatmap(&self, filter: &QueryFilter) -> Result<Vec<HeatCell>> {
@@ -260,7 +286,7 @@ impl SourceTx<'_> {
     }
 
     pub fn upsert_project(&mut self, path: Option<&str>) -> Result<ProjectId> {
-        ingest::upsert_project(&self.tx, path)
+        ingest::upsert_project(&self.tx, path, Origin::Local)
     }
 
     pub fn upsert_session(
@@ -268,7 +294,7 @@ impl SourceTx<'_> {
         session: &SessionUpsert,
         project: ProjectId,
     ) -> Result<SessionId> {
-        ingest::upsert_session(&self.tx, session, project)
+        ingest::upsert_session(&self.tx, session, project, Origin::Local)
     }
 
     pub fn session_id(&self, harness: &HarnessId, ext_id: &str) -> Result<Option<SessionId>> {
@@ -304,7 +330,7 @@ impl SourceTx<'_> {
     }
 
     pub fn insert_messages(&mut self, messages: &[MessageRecord]) -> Result<usize> {
-        ingest::insert_messages(&self.tx, self.harness.as_str(), messages)
+        ingest::insert_messages(&self.tx, self.harness.as_str(), messages, Origin::Local)
     }
 
     pub fn save_cursor(&mut self, cursor: &Cursor, now: Timestamp) -> Result<()> {
@@ -416,8 +442,30 @@ impl QueryFilter {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum BucketSize {
+    Minutes(u8),
     Hour,
+    Hours(u8),
     Day,
+}
+
+impl BucketSize {
+    pub fn minutes_seconds(self) -> Option<i64> {
+        match self {
+            BucketSize::Minutes(n) => Some(i64::from(n.max(1)) * 60),
+            BucketSize::Hour | BucketSize::Hours(_) | BucketSize::Day => None,
+        }
+    }
+
+    pub fn local_hours_start(
+        hours: u8,
+        ts: Timestamp,
+        tz: &TimeZone,
+    ) -> std::result::Result<Timestamp, jiff::Error> {
+        let local = ts.to_zoned_datetime(tz.clone()).datetime();
+        let hours = hours.clamp(1, 24) as i8;
+        let start = local.date().at(local.hour() / hours * hours, 0, 0, 0);
+        Ok(start.to_zoned_datetime(tz.clone())?.timestamp())
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -475,6 +523,15 @@ pub struct CostBucket {
     pub cost: Micros,
     pub tokens: TokenSums,
     pub events: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TypeCostBucket {
+    pub start: Timestamp,
+    pub input: Micros,
+    pub output: Micros,
+    pub cache_write: Micros,
+    pub cache_read: Micros,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -639,5 +696,11 @@ mod tests {
         assert!(json.contains("\"bucket\":\"day\""));
         let back: QueryFilter = serde_json::from_str(&json).unwrap();
         assert_eq!(back, f);
+        let json = serde_json::to_string(&BucketSize::Minutes(5)).unwrap();
+        assert_eq!(json, "{\"minutes\":5}");
+        assert_eq!(
+            serde_json::from_str::<BucketSize>(&json).unwrap(),
+            BucketSize::Minutes(5)
+        );
     }
 }

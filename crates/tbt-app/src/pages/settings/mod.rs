@@ -4,14 +4,15 @@ pub mod generic_jsonl;
 pub mod ops;
 pub mod price_form;
 pub mod prices;
+pub mod sync;
 mod view;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use gpui::{App, AppContext, Context, Entity, IntoElement, Render, Subscription, Task, Window};
 use gpui_component::input::{InputEvent, InputState, TextareaState};
-use tbt_collector::{CollectorConfig, default_config_path};
+use tbt_collector::CollectorConfig;
 use tbt_core::{ModelPrice, PriceId, PrivacyLevel};
 use tbt_store::{Store, UnpricedModel};
 
@@ -20,20 +21,24 @@ use self::generic_jsonl::Checked;
 use self::ops::ImportPreview;
 use self::price_form::{EffectiveFrom, LongContextForm, PriceForm, SaveKind, plan_save};
 use self::prices::PriceFilter;
+use self::sync::SyncInputs;
 use super::{Loadable, spawn_load};
 use crate::app_state::{AppState, AppStateEvent};
 use crate::background::Started;
 use crate::data::{self, DataSource};
 use crate::export::{self, Dataset, Format};
+use crate::pages::harnesses::HarnessesPage;
+use crate::price_updates::PriceUpdates;
+use crate::server_sync::{Connected, ServerSync};
 use crate::ui;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Tab {
     General,
     Prices,
-    Import,
-    Adapters,
-    Export,
+    Harnesses,
+    ImportExport,
+    Synchronization,
     About,
 }
 
@@ -42,19 +47,19 @@ impl Tab {
     const ALL: [Tab; 6] = [
         Tab::General,
         Tab::Prices,
-        Tab::Import,
-        Tab::Adapters,
-        Tab::Export,
+        Tab::Harnesses,
+        Tab::ImportExport,
+        Tab::Synchronization,
         Tab::About,
     ];
 
     fn label(self) -> &'static str {
         match self {
             Tab::Prices => "Prices",
-            Tab::Import => "LiteLLM import",
             Tab::General => "General",
-            Tab::Adapters => "Generic JSONL",
-            Tab::Export => "Export",
+            Tab::Harnesses => "Harnesses",
+            Tab::ImportExport => "Import & export",
+            Tab::Synchronization => "Synchronization",
             Tab::About => "About",
         }
     }
@@ -105,12 +110,18 @@ struct GeneralInputs {
     data_dir: Entity<InputState>,
     privacy: PrivacyLevel,
     retention_on: bool,
+    check_updates: bool,
+    collect_while_closed: bool,
+    autostart_pending: bool,
+    minimize_to_tray: bool,
     errors: Vec<String>,
 }
 
 pub struct SettingsPage {
     app_state: Entity<AppState>,
     data: Arc<dyn DataSource>,
+    server_sync: Entity<ServerSync>,
+    price_updates: Entity<PriceUpdates>,
     tab: Tab,
     notice: Option<Notice>,
     busy: bool,
@@ -125,13 +136,17 @@ pub struct SettingsPage {
     import_busy: bool,
     config: ConfigState,
     general: GeneralInputs,
+    sync: SyncInputs,
     generic_editor: Entity<TextareaState>,
     generic_check: Option<Result<Checked, String>>,
     export_path: Entity<InputState>,
     export_dataset: Dataset,
+    harnesses: Entity<HarnessesPage>,
     _load: Task<()>,
     _write: Task<()>,
     _side: Task<()>,
+    _autostart: Task<()>,
+    _tray: Task<()>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -149,8 +164,8 @@ fn set(e: &Entity<InputState>, text: &str, window: &mut Window, cx: &mut App) {
     e.update(cx, |s, cx| s.set_value(text, window, cx));
 }
 
-fn load_config() -> ConfigState {
-    let path = default_config_path();
+fn load_config(path: Option<&Path>) -> ConfigState {
+    let path = path.map(Path::to_path_buf);
     let loaded = match &path {
         Some(p) => CollectorConfig::load(p).map_err(|e| e.to_string()),
         None => Err("no config directory is known for this platform".to_owned()),
@@ -162,6 +177,8 @@ impl SettingsPage {
     pub fn new(
         app_state: Entity<AppState>,
         data: Arc<dyn DataSource>,
+        server_sync: Entity<ServerSync>,
+        price_updates: Entity<PriceUpdates>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -183,7 +200,7 @@ impl SettingsPage {
         };
         let import_path = input(window, cx, "/path/to/model_prices_and_context_window.json");
 
-        let config = load_config();
+        let config = load_config(server_sync.read(cx).config_path());
         let form = GeneralForm::from_config(config.loaded.as_ref().unwrap_or(&Default::default()));
         let general = GeneralInputs {
             interval: input(window, cx, "60"),
@@ -191,11 +208,22 @@ impl SettingsPage {
             data_dir: input(window, cx, "default"),
             privacy: form.privacy,
             retention_on: form.retention_enabled,
+            check_updates: form.check_for_updates,
+            collect_while_closed: config.loaded.as_ref().is_ok_and(|c| c.collect_while_closed),
+            autostart_pending: false,
+            minimize_to_tray: form.minimize_to_tray,
             errors: Vec::new(),
         };
         set(&general.interval, &form.sync_interval, window, cx);
         set(&general.retention, &form.retention_days, window, cx);
         set(&general.data_dir, &form.data_dir, window, cx);
+
+        let sync = SyncInputs::new(
+            &server_sync,
+            config.loaded.as_ref().unwrap_or(&Default::default()),
+            window,
+            cx,
+        );
 
         let generic_editor = cx.new(|cx| TextareaState::new(window, cx).rows(18));
         if let Ok(cfg) = &config.loaded {
@@ -207,7 +235,20 @@ impl SettingsPage {
         let default_export = default_export_path(Dataset::Sessions);
         set(&export_path, &default_export, window, cx);
 
+        let harnesses = {
+            let (s, d) = (app_state.clone(), data.clone());
+            let path = config.path.clone();
+            cx.new(|cx| HarnessesPage::new(s, d, path, window, cx))
+        };
+
         let subscriptions = vec![
+            cx.observe(&server_sync, |_, _, cx| cx.notify()),
+            cx.observe(&price_updates, |_, _, cx| cx.notify()),
+            cx.subscribe_in(
+                &server_sync,
+                window,
+                |this, _, _: &Connected, window, cx| this.sync.clear_password(window, cx),
+            ),
             cx.subscribe(&app_state, |this, _, ev: &AppStateEvent, cx| {
                 if *ev == AppStateEvent::DataChanged {
                     this.reload(cx);
@@ -223,6 +264,8 @@ impl SettingsPage {
         let mut page = SettingsPage {
             app_state,
             data,
+            server_sync,
+            price_updates,
             tab: Tab::ALL[0],
             notice: None,
             busy: false,
@@ -237,17 +280,25 @@ impl SettingsPage {
             import_busy: false,
             config,
             general,
+            sync,
             generic_editor,
             generic_check: None,
             export_path,
             export_dataset: Dataset::Sessions,
+            harnesses,
             _load: Task::ready(()),
             _write: Task::ready(()),
             _side: Task::ready(()),
+            _autostart: Task::ready(()),
+            _tray: Task::ready(()),
             _subscriptions: subscriptions,
         };
         page.reload(cx);
         page
+    }
+
+    pub fn uses_filters(&self) -> bool {
+        self.tab == Tab::ImportExport
     }
 
     fn editable(&self) -> bool {
@@ -524,6 +575,25 @@ impl SettingsPage {
         );
     }
 
+    fn set_auto_prices(&mut self, set: impl FnOnce(&mut CollectorConfig), cx: &mut Context<Self>) {
+        let Some(path) = self.config.path.clone() else {
+            self.error("No config file location is known for this platform.", cx);
+            return;
+        };
+        let saved = CollectorConfig::load(&path).and_then(|mut cfg| {
+            set(&mut cfg);
+            cfg.save(&path).map(|()| cfg)
+        });
+        match saved {
+            Ok(cfg) => {
+                self.config.loaded = Ok(cfg);
+                self.price_updates.update(cx, |p, cx| p.check_now(cx));
+                cx.notify();
+            }
+            Err(e) => self.error(format!("Could not save the setting: {e}"), cx),
+        }
+    }
+
     fn save_general(&mut self, cx: &mut Context<Self>) {
         let Some(path) = self.config.path.clone() else {
             self.error("No config file location is known for this platform.", cx);
@@ -536,6 +606,8 @@ impl SettingsPage {
             data_dir: value(&g.data_dir, cx),
             retention_enabled: g.retention_on,
             retention_days: value(&g.retention, cx),
+            check_for_updates: g.check_updates,
+            minimize_to_tray: g.minimize_to_tray,
         };
         let mut cfg = match CollectorConfig::load(&path) {
             Ok(cfg) => cfg,
@@ -558,7 +630,21 @@ impl SettingsPage {
                 } else {
                     ""
                 };
+                self.server_sync
+                    .update(cx, |s, _| s.privacy_saved(cfg.privacy));
+                let tray = crate::tray::set_enabled(cfg.minimize_to_tray, cx);
                 self.config.loaded = Ok(cfg);
+                self._tray = cx.spawn(async move |this, cx| {
+                    if let Err(e) = tray.await {
+                        this.update(cx, |this, cx| {
+                            this.error(
+                                format!("Saved, but the tray icon could not be shown: {e:#}"),
+                                cx,
+                            )
+                        })
+                        .ok();
+                    }
+                });
                 self.info(
                     format!(
                         "Saved to {}. Changes take effect on the next sync.{restart}",
@@ -645,13 +731,15 @@ impl SettingsPage {
     }
 
     fn set_autostart(&mut self, enable: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.general.autostart_pending = true;
         self.info("Waiting for the system to answer…", cx);
-        self._side = cx.spawn_in(window, async move |this, cx| {
+        self._autostart = cx.spawn_in(window, async move |this, cx| {
             let result = crate::background::request_autostart(enable).await;
             let started = match result {
                 Ok(true) if enable => Some(crate::background::spawn_daemon().await),
                 _ => None,
             };
+            let answer = result.as_ref().ok().copied();
             this.update(cx, |this, cx| match result {
                 Ok(true) if enable => match started {
                     Some(Ok(Started::Running | Started::AlreadyRunning)) => this.info(
@@ -686,7 +774,30 @@ impl SettingsPage {
                 ),
             })
             .ok();
+            this.update(cx, |this, cx| {
+                this.general.autostart_pending = false;
+                if let Some(on) = answer {
+                    this.remember_autostart(on, cx);
+                }
+                cx.notify();
+            })
+            .ok();
         });
+    }
+
+    fn remember_autostart(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.general.collect_while_closed = on;
+        let Some(path) = self.config.path.clone() else {
+            return;
+        };
+        let saved = CollectorConfig::load(&path).and_then(|mut cfg| {
+            cfg.collect_while_closed = on;
+            cfg.save(&path).map(|()| cfg)
+        });
+        match saved {
+            Ok(cfg) => self.config.loaded = Ok(cfg),
+            Err(e) => self.error(format!("Could not save the setting: {e}"), cx),
+        }
     }
 
     fn export(&mut self, format: Format, cx: &mut Context<Self>) {

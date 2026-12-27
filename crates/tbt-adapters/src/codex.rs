@@ -58,35 +58,49 @@ impl HarnessAdapter for CodexAdapter {
     }
 
     fn read(&self, src: &SourceRef, cursor: &Cursor) -> Result<ReadBatch> {
-        let mut warnings = Vec::new();
-        let mut state = match cursor.state::<State>() {
-            Ok(state) => state.unwrap_or_default(),
-            Err(e) => {
-                warnings.push(warning(src, format!("{e}; reading from the start")));
-                State::default()
-            }
-        };
-
-        let mut reader = JsonlReader::open(&src.path, &state.file)?;
-        match reader.start() {
-            ReadStart::Unchanged => return Ok(ReadBatch::unchanged(cursor.clone())),
-            ReadStart::Continue => {}
-            ReadStart::Fresh | ReadStart::Restarted(_) => state = State::default(),
-        }
-
-        let mut batch = Builder::new(src, state);
-        batch.warnings = warnings;
-        for line in reader.by_ref() {
-            match line {
-                Ok(line) => batch.line(&line),
-                Err(e) => {
-                    batch.warnings.push(warning(src, e.to_string()));
-                    break;
-                }
-            }
-        }
-        batch.finish(reader.into_cursor())
+        read_rollout(HarnessId::CODEX, src, cursor)
     }
+}
+
+pub(crate) fn read_rollout(
+    harness: HarnessId,
+    src: &SourceRef,
+    cursor: &Cursor,
+) -> Result<ReadBatch> {
+    let mut warnings = Vec::new();
+    let mut state = match cursor.state::<State>() {
+        Ok(state) => state.unwrap_or_default(),
+        Err(e) => {
+            warnings.push(warning(
+                &harness,
+                src,
+                format!("{e}; reading from the start"),
+            ));
+            State::default()
+        }
+    };
+
+    let mut reader = JsonlReader::open(&src.path, &state.file)?;
+    match reader.start() {
+        ReadStart::Unchanged => return Ok(ReadBatch::unchanged(cursor.clone())),
+        ReadStart::Continue => {}
+        ReadStart::Fresh | ReadStart::Restarted(_) => state = State::default(),
+    }
+
+    let mut batch = Builder::new(harness, src, state);
+    batch.warnings = warnings;
+    for line in reader.by_ref() {
+        match line {
+            Ok(line) => batch.line(&line),
+            Err(e) => {
+                batch
+                    .warnings
+                    .push(warning(&batch.harness, src, e.to_string()));
+                break;
+            }
+        }
+    }
+    batch.finish(reader.into_cursor())
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -154,6 +168,7 @@ impl Usage {
 }
 
 struct Builder<'a> {
+    harness: HarnessId,
     src: &'a SourceRef,
     state: State,
     path_thread: String,
@@ -172,8 +187,9 @@ struct Ctx<'l> {
 }
 
 impl<'a> Builder<'a> {
-    fn new(src: &'a SourceRef, state: State) -> Builder<'a> {
+    fn new(harness: HarnessId, src: &'a SourceRef, state: State) -> Builder<'a> {
         Builder {
+            harness,
             src,
             state,
             path_thread: path_thread_id(&src.path),
@@ -188,7 +204,7 @@ impl<'a> Builder<'a> {
 
     fn warn(&mut self, line: &JsonlLine, message: impl Into<String>) {
         self.warnings
-            .push(warning(self.src, message).at(line.line_no, line.offset));
+            .push(warning(&self.harness, self.src, message).at(line.line_no, line.offset));
     }
 
     fn thread_id(&self) -> String {
@@ -202,7 +218,7 @@ impl<'a> Builder<'a> {
         let ext_id = self.thread_id();
         let s = self
             .session
-            .get_or_insert_with(|| SessionUpsert::new(HarnessId::CODEX, ext_id.clone()));
+            .get_or_insert_with(|| SessionUpsert::new(self.harness.clone(), ext_id.clone()));
         s.ext_id = ext_id;
         s
     }
@@ -399,7 +415,7 @@ impl<'a> Builder<'a> {
             }
         };
         let mut event = UsageEvent {
-            harness: HarnessId::CODEX,
+            harness: self.harness.clone(),
             dedup_key: key.clone(),
             session_ext_id: self.thread_id(),
             ts,
@@ -560,8 +576,8 @@ impl<'a> Builder<'a> {
     }
 }
 
-fn warning(src: &SourceRef, message: impl Into<String>) -> ParseWarning {
-    ParseWarning::new(HarnessId::CODEX, src, message)
+fn warning(harness: &HarnessId, src: &SourceRef, message: impl Into<String>) -> ParseWarning {
+    ParseWarning::new(harness.clone(), src, message)
 }
 
 fn str_field<'v>(obj: &'v Map<String, Value>, field: &str) -> Option<&'v str> {

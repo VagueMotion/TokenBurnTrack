@@ -4,8 +4,8 @@ use std::path::{Path, PathBuf};
 
 use rusqlite::Connection;
 use tbt_core::{
-    Cursor, Decimal, HarnessId, Micros, ModelPrice, PriceId, PriceSource, PricedEvent, Timestamp,
-    UsageEvent,
+    Cursor, Decimal, HarnessId, Hour, Micros, ModelPrice, PriceId, PriceSource, PricedEvent,
+    SessionId, Timestamp, UsageEvent,
 };
 use tbt_store::Store;
 use tempfile::TempDir;
@@ -222,4 +222,73 @@ pub fn sessions(conn: &Connection) -> Vec<SessionTotals> {
 pub fn count(conn: &Connection, table: &str) -> i64 {
     conn.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r.get(0))
         .unwrap()
+}
+
+pub const ROLLUPS: [(&str, &str); 5] = [
+    ("hourly_usage", "*"),
+    ("hourly_model_usage", "*"),
+    ("hourly_session_usage", "*"),
+    ("session_model", "*"),
+    (
+        "session",
+        "id, events, input_tokens, output_tokens, cache_write_tokens, cache_read_tokens,
+         cost_micros, unpriced_events, active_seconds",
+    ),
+];
+
+pub fn rollups(conn: &Connection) -> Vec<Vec<String>> {
+    ROLLUPS
+        .iter()
+        .map(|(table, columns)| {
+            let mut stmt = conn
+                .prepare(&format!("SELECT {columns} FROM {table}"))
+                .unwrap();
+            let n = stmt.column_count();
+            let mut rows: Vec<String> = stmt
+                .query_map([], |r| {
+                    let cells = (0..n)
+                        .map(|i| Ok(format!("{:?}", r.get::<_, rusqlite::types::Value>(i)?)))
+                        .collect::<rusqlite::Result<Vec<_>>>()?;
+                    Ok(cells.join("|"))
+                })
+                .unwrap()
+                .collect::<rusqlite::Result<_>>()
+                .unwrap();
+            rows.sort();
+            rows
+        })
+        .collect()
+}
+
+pub fn assert_rollups_match_rebuild(db: &mut Db) {
+    let raw = db.raw();
+    assert_eq!(hourly(&raw), hourly_from_events(&raw));
+    let kept = rollups(&raw);
+    raw.execute_batch(
+        "DELETE FROM hourly_usage; DELETE FROM hourly_model_usage;
+         DELETE FROM hourly_session_usage; DELETE FROM session_model;
+         UPDATE session SET events = -1, cost_micros = -1, active_seconds = -1;",
+    )
+    .unwrap();
+    let hours: Vec<Hour> = raw
+        .prepare("SELECT ts FROM usage_event")
+        .unwrap()
+        .query_map([], |r| r.get::<_, String>(0))
+        .unwrap()
+        .map(|t| Hour::containing(ts(&t.unwrap())))
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    let sessions: Vec<SessionId> = raw
+        .prepare("SELECT id FROM session")
+        .unwrap()
+        .query_map([], |r| r.get(0).map(SessionId))
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap();
+    let mut tx = db.store.begin_recompute_tx().unwrap();
+    tx.rebuild_hourly(&hours).unwrap();
+    tx.rebuild_session_totals(&sessions).unwrap();
+    tx.commit().unwrap();
+    assert_eq!(kept, rollups(&raw));
 }

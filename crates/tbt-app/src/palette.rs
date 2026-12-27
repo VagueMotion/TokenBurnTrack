@@ -41,6 +41,10 @@ pub fn harness_label(id: &HarnessId) -> String {
         "zed" => "Zed Agent".to_owned(),
         "goose" => "Goose".to_owned(),
         "deepseek_harness" => "DeepSeek Harness".to_owned(),
+        "openclaw" => "OpenClaw".to_owned(),
+        "hermes_agent" => "Hermes Agent".to_owned(),
+        "oh_my_pi" => "oh-my-pi".to_owned(),
+        "trae_cli" => "TRAE CLI".to_owned(),
         other => other.to_owned(),
     }
 }
@@ -72,6 +76,15 @@ impl TokenKind {
 
     pub fn color(self) -> Hsla {
         categorical(self as usize)
+    }
+
+    pub fn cost_of(self, b: &tbt_store::TypeCostBucket) -> tbt_core::Micros {
+        match self {
+            TokenKind::Input => b.input,
+            TokenKind::Output => b.output,
+            TokenKind::CacheWrite => b.cache_write,
+            TokenKind::CacheRead => b.cache_read,
+        }
     }
 
     pub fn of(self, t: &tbt_store::TokenSums) -> u64 {

@@ -4,6 +4,7 @@ use gpui::{
 };
 
 use super::Series;
+use super::curve::curve_through;
 use super::format::ValueKind;
 use super::paint::{
     ChartTheme, Hover, TooltipRow, bounds_size, insert_hitbox, paint_category_axis, paint_rect,
@@ -75,40 +76,44 @@ fn paint(
 
     paint_value_axis(origin, &layout, chart.kind, theme, window, cx);
 
+    let mut lines = Vec::new();
     for (si, band) in bands.iter().enumerate() {
         let color = chart.series[si].color;
         let len = band.len().min(n);
-        if len == 0 {
+        if len < 2 {
             continue;
         }
         let x_of = |i: usize| layout.x.center(i);
-        if chart.mode != LineMode::Line && len > 1 {
+        let top: Vec<(f32, f32)> = (0..len)
+            .map(|i| (x_of(i), layout.y.map(band[i].1)))
+            .collect();
+        if chart.mode != LineMode::Line {
+            let lower: Vec<(f32, f32)> = (0..len)
+                .rev()
+                .map(|i| (x_of(i), layout.y.map(band[i].0)))
+                .collect();
             let mut area = PathBuilder::fill();
-            area.move_to(abs(origin, x_of(0), layout.y.map(band[0].1)));
-            for (i, (_, y1)) in band.iter().enumerate().take(len).skip(1) {
-                area.line_to(abs(origin, x_of(i), layout.y.map(*y1)));
-            }
-            for i in (0..len).rev() {
-                area.line_to(abs(origin, x_of(i), layout.y.map(band[i].0)));
-            }
+            area.move_to(abs(origin, top[0].0, top[0].1));
+            curve_through(&mut area, origin, &top);
+            area.line_to(abs(origin, lower[0].0, lower[0].1));
+            curve_through(&mut area, origin, &lower);
             area.close();
             let alpha = if chart.mode == LineMode::StackedArea {
-                0.55
+                0.2
             } else {
-                0.25
+                0.14
             };
             if let Ok(path) = area.build() {
                 window.paint_path(path, color.opacity(alpha));
             }
         }
         let mut line = PathBuilder::stroke(px(2.));
-        line.move_to(abs(origin, x_of(0), layout.y.map(band[0].1)));
-        for (i, (_, y1)) in band.iter().enumerate().take(len).skip(1) {
-            line.line_to(abs(origin, x_of(i), layout.y.map(*y1)));
-        }
-        if len > 1
-            && let Ok(path) = line.build()
-        {
+        line.move_to(abs(origin, top[0].0, top[0].1));
+        curve_through(&mut line, origin, &top);
+        lines.push((line, color));
+    }
+    for (line, color) in lines {
+        if let Ok(path) = line.build() {
             window.paint_path(path, color);
         }
     }

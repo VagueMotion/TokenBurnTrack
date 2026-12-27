@@ -1,0 +1,99 @@
+---
+source: crates/tbt-adapters/tests/opencode.rs
+expression: "Projection::of(&batch)"
+---
+sessions:
+  - ext_id: ses_dce28865affeypwMs6m7P9VamZ
+    parent_ext_id: ~
+    resumed_from_ext_id: ~
+    project_path: /mnt/bold-juniper-8a/projects/misty-cedar-64
+    title: cillum ullamco la
+    git_branch: ~
+    harness_version: 1.19.6
+    started_at: "2026-12-01T13:42:14.693Z"
+    ended_at: "2026-12-01T13:43:00.014Z"
+    has_baseline_hint: false
+  - ext_id: ses_dce25f5a4ffeny0Y51ZxiV1qAC
+    parent_ext_id: ~
+    resumed_from_ext_id: ~
+    project_path: /mnt/bold-juniper-8a/projects/misty-cedar-64
+    title: id aute irure cupidata
+    git_branch: ~
+    harness_version: 2.4.3
+    started_at: "2026-12-01T13:45:02.818Z"
+    ended_at: "2026-12-01T13:46:15.446Z"
+    has_baseline_hint: false
+  - ext_id: ses_dc2aaa1e3ffe3q45xXznjwWRJ1
+    parent_ext_id: ~
+    resumed_from_ext_id: ~
+    project_path: /mnt/bold-juniper-8a/projects/pale-grove-1b
+    title: ipsum tempor esse
+    git_branch: ~
+    harness_version: 2.4.3
+    started_at: "2026-12-03T19:15:34.563Z"
+    ended_at: "2026-12-03T20:42:23.913Z"
+    has_baseline_hint: false
+event_count: 30
+totals:
+  (all):
+    calls: 30
+    input: 77368
+    output: 6365
+    cache_write_5m: 0
+    cache_write_1h: 0
+    cache_read: 347639
+    reasoning: 0
+    total: 431372
+  "ollama-local/bonsai-2.5:27b":
+    calls: 30
+    input: 77368
+    output: 6365
+    cache_write_5m: 0
+    cache_write_1h: 0
+    cache_read: 347639
+    reasoning: 0
+    total: 431372
+events:
+  - "2026-12-01T13:42:45.79Z msg_231d779b7001P3rVjq6JMx4NUf bonsai-2.5:27b in=14656 out=305 cw5m=0 cw1h=0 cr=0 rs=0"
+  - "2026-12-01T13:42:58.711Z msg_231d7f320001HpDjb0JkK2SB7d bonsai-2.5:27b in=82 out=187 cw5m=0 cw1h=0 cr=14652 rs=0"
+  - "2026-12-01T13:43:00.012Z msg_231d82599001fk29jEB00epBz4 bonsai-2.5:27b in=70 out=42 cw5m=0 cw1h=0 cr=14730 rs=0"
+  - "2026-12-01T13:45:24.192Z msg_231da0a8f001IiecqcBMaGiMty bonsai-2.5:27b in=12139 out=62 cw5m=0 cw1h=0 cr=0 rs=0"
+  - "2026-12-01T13:45:27.771Z msg_231da5de8001Vmn7WFi0k9TQfD bonsai-2.5:27b in=329 out=134 cw5m=0 cw1h=0 cr=12200 rs=0"
+  - "2026-12-01T13:45:32.648Z msg_231da6be0001p1NZ70TThjtdtB bonsai-2.5:27b in=147 out=201 cw5m=0 cw1h=0 cr=12662 rs=0"
+  - "2026-12-01T13:45:41.516Z msg_231da7eef0010WuPELtMELW9xm bonsai-2.5:27b in=135 out=384 cw5m=0 cw1h=0 cr=13009 rs=0"
+  - "2026-12-01T13:45:48.397Z msg_231daa192001fMa3Tn9w7d2H59 bonsai-2.5:27b in=30 out=301 cw5m=0 cw1h=0 cr=13527 rs=0"
+  - "2026-12-01T13:45:54.35Z msg_231dabc75001YkkXkUNNXc2cWD bonsai-2.5:27b in=46 out=180 cw5m=0 cw1h=0 cr=13857 rs=0"
+  - "2026-12-01T13:46:00.01Z msg_231dad3b5001wX1bAMWC1QscPh bonsai-2.5:27b in=182 out=169 cw5m=0 cw1h=0 cr=14082 rs=0"
+  - "2026-12-01T13:46:08.945Z msg_231dae9d0001YGsUOfuUIAwJRQ bonsai-2.5:27b in=234 out=283 cw5m=0 cw1h=0 cr=14432 rs=0"
+  - "2026-12-01T13:46:15.446Z msg_231db0cb7001Zx07e4MqfuvMhB bonsai-2.5:27b in=131 out=277 cw5m=0 cw1h=0 cr=14948 rs=0"
+  - "2026-12-03T19:15:57.238Z msg_23d555e5500134O91zhSWvejbS bonsai-2.5:27b in=10598 out=122 cw5m=0 cw1h=0 cr=0 rs=0"
+  - "2026-12-03T19:16:00.451Z msg_23d55b6be001m1eWxA6PLpZQJE bonsai-2.5:27b in=99 out=130 cw5m=0 cw1h=0 cr=10719 rs=0"
+  - "2026-12-03T19:16:07.615Z msg_23d55c349001lkdtPuHcV05owa bonsai-2.5:27b in=1144 out=230 cw5m=0 cw1h=0 cr=10947 rs=0"
+  - "2026-12-03T19:16:12.173Z msg_23d55df45001Hq4bhcj0VmBpVQ bonsai-2.5:27b in=384 out=135 cw5m=0 cw1h=0 cr=12320 rs=0"
+  - "2026-12-03T19:16:19.083Z msg_23d55f114001fSVRVIz66Vz5qy bonsai-2.5:27b in=196 out=279 cw5m=0 cw1h=0 cr=12838 rs=0"
+  - "2026-12-03T19:16:29.503Z msg_23d560c12001Ub2KYCeKnNIuC4 bonsai-2.5:27b in=249 out=450 cw5m=0 cw1h=0 cr=13312 rs=0"
+  - "2026-12-03T19:16:40.803Z msg_23d5634c60014j1QsWEh64rLG4 bonsai-2.5:27b in=440 out=469 cw5m=0 cw1h=0 cr=14010 rs=0"
+  - "2026-12-03T19:16:43.64Z msg_23d5660e9001wSDY1UVoWYLM6h bonsai-2.5:27b in=67 out=114 cw5m=0 cw1h=0 cr=14918 rs=0"
+  - "2026-12-03T19:16:50.228Z msg_23d566bff0018ST9D3p1teCEaZ bonsai-2.5:27b in=208 out=203 cw5m=0 cw1h=0 cr=15098 rs=0"
+  - "2026-12-03T19:16:58.123Z msg_23d5685bb0013SjCoSXScphD8X bonsai-2.5:27b in=423 out=175 cw5m=0 cw1h=0 cr=15508 rs=0"
+  - "2026-12-03T19:17:04.576Z msg_23d56a491001dLoctbDuVas7Po bonsai-2.5:27b in=26 out=254 cw5m=0 cw1h=0 cr=16105 rs=0"
+  - "2026-12-03T19:17:12.82Z msg_23d56bdc6001L01V0edm7p5XAx bonsai-2.5:27b in=50 out=341 cw5m=0 cw1h=0 cr=16384 rs=0"
+  - "2026-12-03T19:18:07.002Z msg_23d578cbf001IE7jWLqg9LFmAU bonsai-2.5:27b in=4464 out=142 cw5m=0 cw1h=0 cr=10594 rs=0"
+  - "2026-12-03T20:26:40.633Z msg_23d96107e001wmt59857zLViKQ bonsai-2.5:27b in=15182 out=139 cw5m=0 cw1h=0 cr=0 rs=0"
+  - "2026-12-03T20:26:42.556Z msg_23d967682001bewqRHKRi4CWAD bonsai-2.5:27b in=87 out=72 cw5m=0 cw1h=0 cr=15320 rs=0"
+  - "2026-12-03T20:42:10.22Z msg_23da44a280013T5oLnybkNeBFH bonsai-2.5:27b in=15420 out=140 cw5m=0 cw1h=0 cr=0 rs=0"
+  - "2026-12-03T20:42:19.773Z msg_23da4a5b3001QyS2NhQE59RfRK bonsai-2.5:27b in=76 out=274 cw5m=0 cw1h=0 cr=15559 rs=0"
+  - "2026-12-03T20:42:23.913Z msg_23da4cb05001zymXID4AY57jhS bonsai-2.5:27b in=74 out=171 cw5m=0 cw1h=0 cr=15908 rs=0"
+message_count: 76
+messages_by_kind:
+  assistant/text: 13
+  assistant/thinking: 30
+  assistant/tool_use: 27
+  user/text: 6
+messages_linked_to_events: 70
+messages_with_preview: 76
+tools:
+  tool_use/bash: 2
+  tool_use/read: 6
+  tool_use/shell: 19
+warnings: []

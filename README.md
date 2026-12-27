@@ -14,27 +14,43 @@
 </p>
 
 <p align="center">
+  <img src="docs/images/demo.gif" alt="Demo: the dashboard, the cost and tokens toggle, models, projects and sessions" width="900">
+</p>
+
+<p align="center">
   See what your AI coding agents cost: token usage and spend from their own logs, kept in a
   local database and shown in one desktop app.
 </p>
 
+<p align="center">
+  <a href="#-quick-start">Install</a> ·
+  <a href="#-how-it-works">How it works</a> ·
+  <a href="#-features">Features</a> ·
+  <a href="#-screenshots">Screenshots</a> ·
+  <a href="#-supported-harnesses">Harnesses</a> ·
+  <a href="#-privacy">Privacy</a> ·
+  <a href="#-sync-between-pcs">Sync</a> ·
+  <a href="docs/configuration.md">Configuration</a>
+</p>
+
 > [!NOTE]
-> Your usage data never leaves your machine. TokenBurnTrack only reads the agents' log
-> files, and keeps your history after the agents delete or rotate them.
+> Your usage data stays on your machine unless you connect your own sync server.
+> TokenBurnTrack only reads the agents' log files, and keeps your history after the agents
+> delete or rotate them.
 
 ## 🚀 Quick start
 
-Download from the [latest release](https://github.com/VegueMotion/TokenBurnTrack/releases/latest):
+Download from the [latest release](https://github.com/VagueMotion/TokenBurnTrack/releases/latest):
 
 | Platform | App | Download |
 |---|---|---|
-| Windows | `TokenBurnTrack-<version>-windows-x64.exe` | [![Download for Windows](https://img.shields.io/badge/Download-0078D4?style=for-the-badge&logo=data:image/svg%2bxml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCIgcm9sZT0iaW1nIj48ZyBmaWxsPSIjZmZmIj48cmVjdCB4PSIwIiB5PSIwIiB3aWR0aD0iMTEuNCIgaGVpZ2h0PSIxMS40Ii8+PHJlY3QgeD0iMTIuNiIgeT0iMCIgd2lkdGg9IjExLjQiIGhlaWdodD0iMTEuNCIvPjxyZWN0IHg9IjAiIHk9IjEyLjYiIHdpZHRoPSIxMS40IiBoZWlnaHQ9IjExLjQiLz48cmVjdCB4PSIxMi42IiB5PSIxMi42IiB3aWR0aD0iMTEuNCIgaGVpZ2h0PSIxMS40Ii8+PC9nPjwvc3ZnPgo=)](https://github.com/VegueMotion/TokenBurnTrack/releases/download/v0.2.2/TokenBurnTrack-0.2.2-windows-x64.exe) |
-| macOS | `TokenBurnTrack-<version>-macos-universal.dmg` | [![Download for macOS](https://img.shields.io/badge/Download-000000?style=for-the-badge&logo=apple&logoColor=white)](https://github.com/VegueMotion/TokenBurnTrack/releases/download/v0.2.2/TokenBurnTrack-0.2.2-macos-universal.dmg) |
-| Linux | `TokenBurnTrack-<version>-x86_64.flatpak` (preferred) or `.AppImage` | [![Download Flatpak for Linux](https://img.shields.io/badge/Download%20Flatpak-FCC624?style=for-the-badge&logo=linux&logoColor=black)](https://github.com/VegueMotion/TokenBurnTrack/releases/download/v0.2.2/TokenBurnTrack-0.2.2-x86_64.flatpak) [![Download AppImage for Linux](https://img.shields.io/badge/Download%20AppImage-FCC624?style=for-the-badge&logo=linux&logoColor=black)](https://github.com/VegueMotion/TokenBurnTrack/releases/download/v0.2.2/TokenBurnTrack-0.2.2-x86_64.AppImage) |
+| Windows | `TokenBurnTrack-<version>-windows-x64.exe` | [![Download for Windows](https://img.shields.io/badge/Download-0078D4?style=for-the-badge&logo=data:image/svg%2bxml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCIgcm9sZT0iaW1nIj48ZyBmaWxsPSIjZmZmIj48cmVjdCB4PSIwIiB5PSIwIiB3aWR0aD0iMTEuNCIgaGVpZ2h0PSIxMS40Ii8+PHJlY3QgeD0iMTIuNiIgeT0iMCIgd2lkdGg9IjExLjQiIGhlaWdodD0iMTEuNCIvPjxyZWN0IHg9IjAiIHk9IjEyLjYiIHdpZHRoPSIxMS40IiBoZWlnaHQ9IjExLjQiLz48cmVjdCB4PSIxMi42IiB5PSIxMi42IiB3aWR0aD0iMTEuNCIgaGVpZ2h0PSIxMS40Ii8+PC9nPjwvc3ZnPgo=)](https://github.com/VagueMotion/TokenBurnTrack/releases/download/v1.3.1/TokenBurnTrack-1.3.1-windows-x64.exe) |
+| macOS | `TokenBurnTrack-<version>-macos-universal.dmg` | [![Download for macOS](https://img.shields.io/badge/Download-000000?style=for-the-badge&logo=apple&logoColor=white)](https://github.com/VagueMotion/TokenBurnTrack/releases/download/v1.3.1/TokenBurnTrack-1.3.1-macos-universal.dmg) |
+| Linux | `TokenBurnTrack-<version>-x86_64.flatpak` (preferred) or `.AppImage` | [![Download Flatpak for Linux](https://img.shields.io/badge/Download%20Flatpak-FCC624?style=for-the-badge&logo=linux&logoColor=black)](https://github.com/VagueMotion/TokenBurnTrack/releases/download/v1.3.1/TokenBurnTrack-1.3.1-x86_64.flatpak) [![Download AppImage for Linux](https://img.shields.io/badge/Download%20AppImage-FCC624?style=for-the-badge&logo=linux&logoColor=black)](https://github.com/VagueMotion/TokenBurnTrack/releases/download/v1.3.1/TokenBurnTrack-1.3.1-x86_64.AppImage) |
 
-The app syncs on startup, every hour and on *Sync now*, but only while it is open. The
-daemon (`tbt-daemon`) is a small collector without a window that runs once an hour in
-the background, so usage is still recorded when the app is closed, before some agents
+The app reads the logs on startup, every hour and on *Sync now*, but only while it is
+open. The daemon (`tbt-daemon`) is a small collector without a window that runs once an
+hour in the background, so usage is still recorded when the app is closed, before some agents
 delete their old logs. It is optional. Run it with `uninstall` to remove it.
 
 ### <img src="docs/images/platforms/windows.svg" alt="" height="20"> Windows
@@ -88,9 +104,19 @@ install -Dm755 target/release/tbt-daemon ~/.local/bin/tbt-daemon
 ~/.local/bin/tbt-daemon install --app ~/.local/bin/tbt-app
 ```
 
-System dependencies, what `install` writes, the daemon options, tests and release
-builds are in [docs/install.md](docs/install.md). Settings are in
-[docs/configuration.md](docs/configuration.md).
+System dependencies, what `install` writes and the daemon options are in
+[docs/install.md](docs/install.md), settings in
+[docs/configuration.md](docs/configuration.md), and tests and release builds in
+[docs/development.md](docs/development.md).
+
+## 🧭 How it works
+
+1. **Read.** Adapters read the local logs of your coding agents. The logs are never
+   modified.
+2. **Store.** Every API call becomes a row in a local SQLite database, priced at the
+   rate that applied on that day.
+3. **Show.** The desktop app charts cost and tokens by harness, model, project and
+   session. `tbt-daemon` can keep collecting while the app is closed.
 
 ## ✨ Features
 
@@ -98,18 +124,31 @@ builds are in [docs/install.md](docs/install.md). Settings are in
   never counts anything twice, and a machine that slept catches up on the next run.
 - **Session linking.** Resumed and forked sessions are linked instead of double counted;
   subagent runs are linked to the session that started them.
-- **Worktree projects.** Sessions run in a git worktree count toward the main checkout's
-  project, also after the worktree is deleted if it was seen before, is a Claude Code
-  `.claude/worktrees` worktree, or git still lists it.
+- **Projects by git repository.** Sessions run in a subdirectory or a worktree count toward
+  the main checkout's project, also after the folder is deleted if it was seen before, is a
+  Claude Code `.claude/worktrees` worktree, or git still lists it. A deleted herdr or T3
+  worktree counts toward the repository its path names, if exactly one known project
+  matches and it still exists.
 - **Per-call cost.** Bundled prices, an optional LiteLLM import and your own overrides,
   versioned by date so a price change does not rewrite old costs. When a harness logs
   its own cost, both values are kept.
-- **Dashboards.** KPIs, hourly/daily cost, tokens by type, top models and projects, a
-  daily activity heatmap of the last year, a sessions table with session detail, and
-  CSV/JSON export.
+- **Dashboards.** KPIs, usage by harness and by token type (per day, per hour or down
+  to one minute), top models and projects, and a daily activity heatmap of the last year,
+  each by cost or by tokens. Also a sessions table with session detail, and CSV/JSON
+  export.
 - **Background collector.** `tbt-daemon` runs from a systemd user timer, a launchd agent
   or a Windows scheduled task, and shares a lock with the app so only one ingests at a
   time.
+- **Optional synchronization.** Combine the usage of several PCs through a
+  [server you run yourself](#-sync-between-pcs).
+
+## 🖼️ Screenshots
+
+| Models | Sessions |
+|---|---|
+| <img src="docs/images/models.png" alt="Models page with cost and tokens by model"> | <img src="docs/images/sessions.png" alt="Sessions table"> |
+
+The screenshots use anonymized fixture data.
 
 ## 🔌 Supported harnesses
 
@@ -119,26 +158,40 @@ builds are in [docs/install.md](docs/install.md). Settings are in
 | Codex CLI | ✅ | Passive reader `~/.codex/sessions/**/*.jsonl` |
 | OpenCode | ✅ | Passive reader `~/.local/share/opencode/opencode.db` |
 | LM Studio | ✅ | Passive reader `~/.lmstudio/conversations/**/*.conversation.json` |
-| Gemini CLI | 🧪 | Passive reader `~/.gemini/tmp/<project>/chats/*.jsonl` |
-| Grok Build | 🧪 | Passive reader `~/.grok/sessions/**/usage.json` |
-| pi | 🧪 | Passive reader `~/.pi/agent/sessions/**/*.jsonl` |
-| Cursor | 🧪 | Passive reader `~/.config/Cursor/User/globalStorage/state.vscdb` |
-| GitHub Copilot CLI | 🧪 | Passive reader `~/.copilot/session-state/*/events.jsonl` |
-| Antigravity | 🧪 | Passive reader `~/.gemini/antigravity*/conversations/*.db` |
-| Zed Agent | 🧪 | Passive reader `~/.local/share/zed/threads/threads.db` |
-| Goose | 🧪 | Passive reader `~/.local/share/goose/sessions/sessions.db` |
-| DeepSeek Harness | 🧪 | Passive reader `~/.dsh/sessions/**/session.v*.jsonl.zstd` |
+| Gemini CLI | ✅ | Passive reader `~/.gemini/tmp/<project>/chats/*.jsonl` |
+| Grok Build | ✅ | Passive reader `~/.grok/agent-host/sessions/*/usage.json` (2.x) and `~/.grok/sessions/**/usage.json` (1.x) |
+| pi | ✅ | Passive reader `~/.pi/agent/sessions/**/*.jsonl` |
+| oh-my-pi | ✅ | Passive reader `~/.omp/agent/sessions/**/*.jsonl` |
+| Cursor | ✅ | Passive reader `~/.config/Cursor/User/globalStorage/state.vscdb` |
+| GitHub Copilot CLI | ✅ | Passive reader `~/.copilot/session-state/*/events.jsonl` |
+| Antigravity | ✅ | Passive reader `~/.gemini/antigravity*/conversations/*.db` |
+| Zed Agent | ✅ | Passive reader `~/.local/share/zed/threads/threads.db` |
+| Goose | ✅ | Passive reader `~/.local/share/goose/sessions/sessions.db` |
+| DeepSeek Harness | ✅ | Passive reader `~/.dsh/sessions/**/session.v*.jsonl.zstd` |
+| OpenClaw | ✅ | Passive reader `~/.openclaw/agents/*/agent/openclaw-agent.sqlite` |
+| TRAE CLI | ✅ | Passive reader `~/.trae/cli/sessions/**/*.jsonl` (TRAE CLI 2.x; not the TRAE IDE) |
+| Hermes Agent | ✅ | Passive reader `~/.hermes/state.db` and `~/.hermes/profiles/*/state.db` |
 | Generic JSONL | ⚙️ | Passive reader for any JSONL log described in `config.toml` |
 
-✅ tested on real logs · 🧪 built from upstream source or schema, no real logs yet ·
-⚙️ format defined by you.
+✅ tested on real logs · ⚙️ format defined by you.
 Paths per platform and per-harness caveats are in [docs/harnesses.md](docs/harnesses.md),
 and how to read a harness from another location in
 [docs/configuration.md](docs/configuration.md#harness-locations).
 
+## 🔄 Sync between PCs
+
+[TokenBurnTrack Server](https://github.com/VagueMotion/TokenBurnTrack-server) is an optional,
+self-hosted server that passes usage data between your PCs, so each one shows the total. It
+runs as one small Docker container and stores the usage data in a single SQLite file.
+
+1. Run the server and create your login on its web page.
+2. On each PC, connect to it in *Settings → Synchronization*.
+
+The setup, updates and known limits are in [docs/sync.md](docs/sync.md).
+
 ## 🔒 Privacy
 
-Everything stays on your machine. The data directory
+Everything stays on your machine unless you connect a sync server. The data directory
 (`~/.local/share/tokenburntrack` on Linux) holds:
 
 - `tbt.sqlite`: sessions, one row per API call (time, harness, provider, model, token
@@ -148,6 +201,12 @@ Everything stays on your machine. The data directory
 - `collector.lock`: the lock shared by the app and the daemon;
 - `daemon.lock`: held by a long-running `tbt-daemon`, so only one runs per data
   directory;
+- `sync_account.json` and `sync.lock`: only if you use a sync server, its address, your
+  login (a token, never the password) and the fingerprint of the certificate you trusted, and
+  a lock so only one synchronization runs;
+- `window_state.json` and `ui_state.json`: the remembered window and view;
+- `price_updates.json`: when prices were last updated automatically, and which models still
+  had no price then;
 - `logs/`: daily-rotated daemon logs (30 days kept).
 
 Message content depends on the `privacy` setting:
@@ -158,9 +217,31 @@ Message content depends on the `privacy` setting:
 | `metadata_only` (default) | role, kind, tool name, timestamps; no text |
 | `truncated_preview` | the above plus the first 280 characters of the text |
 
-Nothing is sent anywhere. The only network access is the optional LiteLLM price import,
-which downloads the public price list when you click it in Settings. The systemd unit
-runs the daemon without network access.
+The app makes three kinds of request:
+
+- At startup it asks GitHub for the latest release to tell you about a new version. Turn
+  this off in *Settings → General* or with `check_for_updates = false`.
+- It downloads LiteLLM's public price list when a model has no price, while the app is open.
+  Turn this off in *Settings → Prices* or with `update_prices_for_new_models = false`. The
+  list is also downloaded when you click the import there, or once a day if you turn that on.
+- If you connect a sync server in *Settings → Synchronization*, the app exchanges usage
+  data with that server. Without one, no usage data is sent anywhere.
+
+What the sync server gets depends on the same `privacy` setting:
+
+| Level | Sent to your sync server |
+|---|---|
+| `off` | sessions (IDs and links between them, project path, git branch, harness version, times) and API calls (ID, time, harness, provider, model, token counts, cost reported by the harness, project path); no messages |
+| `metadata_only` (default) | the above plus ID, role, kind, tool name and time of each message; no message text and no session titles |
+| `truncated_preview` | the above plus session titles and the stored message previews |
+
+For LM Studio, the ID of a user message contains a short hash of its text. It does not show
+the text, but someone could use it to check a guess.
+
+The server also gets your username and the device name. The raw usage JSON and the costs
+calculated by the app are never sent. Whoever runs the server can read everything it
+stores. `tbt-daemon` never synchronizes, and the systemd unit runs it without network
+access.
 
 ## 📄 License
 

@@ -1,188 +1,274 @@
-//! Maps a git worktree path to the main checkout it belongs to, so a session run
-//! in a worktree counts toward the main project instead of a project of its own.
+//! Maps a path to the root of the git repository it belongs to, so a session run in
+//! a subdirectory or a worktree counts toward the main checkout's project.
 
+use std::cmp::Reverse;
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
-use crate::api::Result;
-
-/// What the resolver needs to know about stored data.
-pub(crate) trait Lookup {
-    /// Recorded `(worktree root, main checkout)` pairs.
-    fn recorded(&mut self) -> Result<Vec<(String, String)>>;
-    /// Stored project paths with this directory name.
-    fn named(&mut self, name: &str) -> Result<Vec<String>>;
-    /// All stored project paths.
-    fn projects(&mut self) -> Result<Vec<String>>;
+/// Resolves paths to repository roots. Roots seen while they still exist are
+/// collected in `learned`, so the caller can record them and resolve the same
+/// paths after the repository or worktree is deleted.
+pub(crate) struct Resolver {
+    recorded: BTreeMap<String, String>,
+    home: Option<PathBuf>,
+    spellings: BTreeMap<PathBuf, String>,
+    listed: Vec<(PathBuf, String)>,
+    named: BTreeMap<PathBuf, String>,
+    pub(crate) learned: BTreeMap<String, String>,
 }
 
-/// Resolves worktree paths to main checkouts. Worktrees seen while they still
-/// exist are collected in `learned`, so the caller can record them and resolve
-/// the same paths after the worktree is deleted.
-pub(crate) struct Resolver<L> {
-    lookup: L,
-    recorded: Option<Vec<(String, String)>>,
-    linked: Option<Vec<(PathBuf, String)>>,
-    pub(crate) learned: Vec<(String, String)>,
+struct Match {
+    root: PathBuf,
+    target: PathBuf,
+    learn: bool,
 }
 
 /// Bounds re-resolution, e.g. a Claude Code worktree inside another worktree.
 const MAX_HOPS: usize = 4;
 
-impl<L: Lookup> Resolver<L> {
-    pub(crate) fn new(lookup: L) -> Self {
-        Resolver {
-            lookup,
-            recorded: None,
-            linked: None,
-            learned: Vec::new(),
+impl Resolver {
+    pub(crate) fn new(
+        recorded: impl IntoIterator<Item = (String, String)>,
+        projects: impl IntoIterator<Item = String>,
+        home: Option<PathBuf>,
+    ) -> Self {
+        let mut resolver = Resolver {
+            recorded: recorded.into_iter().collect(),
+            home: home.map(|h| canonical_lossy(&h)),
+            spellings: BTreeMap::new(),
+            listed: Vec::new(),
+            named: BTreeMap::new(),
+            learned: BTreeMap::new(),
+        };
+        for project in projects {
+            resolver.add_project(&project);
+        }
+        resolver
+    }
+
+    pub(crate) fn match_names(&mut self, roots: impl IntoIterator<Item = String>) {
+        for root in roots {
+            let path = Path::new(&root);
+            let real = canonical_lossy(path);
+            if tool_layout(path).is_none() && tool_layout(&real).is_none() {
+                self.named.insert(real, root);
+            }
         }
     }
 
-    /// The main checkout path for `path` when `path` lies in a git worktree, with
-    /// any subdirectory below the worktree root kept. `None` when `path` is not in
-    /// a worktree, or when the main checkout cannot be determined.
-    ///
-    /// A worktree that still exists is resolved from its `.git` file. One that was
-    /// already deleted is resolved from a mapping recorded while it existed, from
-    /// the `<repo>/.claude/worktrees/<name>` layout, or from a stored project whose
-    /// `.git/worktrees/*/gitdir` still points at it. Nothing is guessed by name.
-    pub(crate) fn main_checkout(&mut self, path: &str) -> Result<Option<String>> {
+    fn add_project(&mut self, project: &str) {
+        let path = Path::new(project);
+        let real = canonical_lossy(path);
+        self.listed
+            .extend(linked_worktrees(path).map(|wt| (wt, project.to_owned())));
+        let better = self
+            .spellings
+            .get(&real)
+            .is_none_or(|old| path == real || (Path::new(old) != real && project < old.as_str()));
+        if better {
+            self.spellings.insert(real, project.to_owned());
+        }
+    }
+
+    /// The root of the repository `path` belongs to: the main checkout for a
+    /// worktree. `None` when `path` is that root itself, or in no known repository.
+    pub(crate) fn repo_root(&mut self, path: &str) -> Option<String> {
         let mut current = path.to_owned();
         for _ in 0..MAX_HOPS {
-            match self.step(&current)? {
+            match self.step(&current) {
                 Some(next) if next != current => current = next,
                 _ => break,
             }
         }
-        Ok((current != path).then_some(current))
+        (current != path).then_some(current)
     }
 
-    fn step(&mut self, path: &str) -> Result<Option<String>> {
-        let p = Path::new(path);
-        let main = if p.exists() {
-            self.via_git(p)?
-        } else if let Some(main) = self.via_recorded(p)? {
-            Some(main)
-        } else if let Some(main) = from_claude_layout(p) {
-            Some(main)
-        } else {
-            self.via_linked(p)?
-        };
-        Ok(main.and_then(|m| m.to_str().map(str::to_owned)))
-    }
-
-    fn via_git(&mut self, path: &Path) -> Result<Option<PathBuf>> {
-        let Some((root, main)) = git_main(path) else {
-            return Ok(None);
-        };
-        let main = self.stored_spelling(&main)?;
-        if let (Some(r), Some(m)) = (root.to_str(), main.to_str()) {
-            let pair = (r.to_owned(), m.to_owned());
-            if !self.learned.contains(&pair) {
-                self.learned.push(pair);
-            }
+    fn step(&mut self, path: &str) -> Option<String> {
+        let typed = Path::new(path);
+        if !typed.has_root() {
+            return None;
         }
-        let Ok(rest) = path.strip_prefix(&root) else {
-            return Ok(None);
-        };
-        Ok(Some(join(&main, rest)))
-    }
-
-    /// `main` as derived from git metadata has symlinks resolved, while harnesses
-    /// log paths as typed. Prefer a stored project that is the same directory.
-    fn stored_spelling(&mut self, main: &Path) -> Result<PathBuf> {
-        let (Some(name), Ok(canon)) = (
-            main.file_name().and_then(|n| n.to_str()),
-            fs::canonicalize(main),
-        ) else {
-            return Ok(main.to_path_buf());
-        };
-        for stored in self.lookup.named(name)? {
-            if Path::new(&stored) != main && fs::canonicalize(&stored).ok() == Some(canon.clone()) {
-                return Ok(PathBuf::from(stored));
-            }
-        }
-        Ok(main.to_path_buf())
-    }
-
-    fn via_recorded(&mut self, path: &Path) -> Result<Option<PathBuf>> {
-        if self.recorded.is_none() {
-            self.recorded = Some(self.lookup.recorded()?);
-        }
+        let real = canonical_lossy(typed);
+        let missing = !typed.exists();
         let best = self
-            .recorded
-            .iter()
-            .flatten()
-            .chain(self.learned.iter())
-            .filter(|(root, _)| path.starts_with(root))
-            .max_by_key(|(root, _)| root.len());
-        Ok(best.and_then(|(root, main)| {
-            let rest = path.strip_prefix(root).ok()?;
-            Some(join(Path::new(main), rest))
-        }))
+            .matches(typed, &real, missing)
+            .into_iter()
+            .filter(|m| real.starts_with(&m.root) && !self.is_home(&real, m))
+            .min_by_key(|m| Reverse(m.root.components().count()));
+        let found = match best {
+            Some(m) => m,
+            None if missing => self.by_name(typed, &real)?,
+            None => return None,
+        };
+
+        let target = canonical_lossy(&found.target);
+        let main = match self.spellings.get(&target) {
+            Some(stored) => stored.clone(),
+            None => as_typed(typed, &target)
+                .unwrap_or(&found.target)
+                .to_str()?
+                .to_owned(),
+        };
+        if found.learn {
+            self.learn(&found.root, &main);
+            if let Some(spelling) = as_typed(typed, &found.root) {
+                self.learn(spelling, &main);
+            }
+        }
+        Some(main)
     }
 
-    fn via_linked(&mut self, path: &Path) -> Result<Option<PathBuf>> {
-        if self.linked.is_none() {
-            let mut linked = Vec::new();
-            for project in self.lookup.projects()? {
-                linked
-                    .extend(linked_worktrees(Path::new(&project)).map(|wt| (wt, project.clone())));
+    fn matches(&self, typed: &Path, real: &Path, missing: bool) -> Vec<Match> {
+        let mut found = Vec::new();
+        found.extend(live_root(real, self.home.as_deref()));
+
+        let mut plain = Vec::new();
+        for (path, main) in &self.recorded {
+            if !typed.starts_with(path) && !real.starts_with(path) {
+                continue;
             }
-            self.linked = Some(linked);
-        }
-        let real = canonical_lossy(path);
-        for candidate in [path, real.as_path()] {
-            let best = self
-                .linked
-                .iter()
-                .flatten()
-                .filter(|(wt, _)| candidate.starts_with(wt))
-                .max_by_key(|(wt, _)| wt.as_os_str().len());
-            if let Some((wt, main)) = best
-                && let Ok(rest) = candidate.strip_prefix(wt)
-            {
-                return Ok(Some(join(Path::new(main), rest)));
+            let root = canonical_lossy(Path::new(path));
+            let same_dir = canonical_lossy(Path::new(main)) == root;
+            if same_dir && root.exists() && !root.join(".git").exists() {
+                continue;
+            }
+            let m = Match {
+                root,
+                target: main.into(),
+                learn: false,
+            };
+            if path != main {
+                found.push(m);
+            } else if missing {
+                plain.push(m);
             }
         }
-        Ok(None)
+
+        found.extend(plain);
+        let listed = self.listed.iter().filter(|(wt, main)| {
+            real.starts_with(wt)
+                && !self.listed.iter().any(|(other_wt, other)| {
+                    other_wt == wt
+                        && canonical_lossy(Path::new(other)) != canonical_lossy(Path::new(main))
+                })
+        });
+        found.extend(listed.map(|(wt, main)| Match {
+            root: wt.clone(),
+            target: main.into(),
+            learn: true,
+        }));
+        found.extend([real, typed].into_iter().filter_map(claude_layout));
+        found
+    }
+
+    fn is_home(&self, real: &Path, m: &Match) -> bool {
+        self.home.as_ref().is_some_and(|home| {
+            canonical_lossy(&m.target) == *home
+                || (real.starts_with(home) && home.starts_with(&m.root))
+        })
+    }
+
+    fn by_name(&self, typed: &Path, real: &Path) -> Option<Match> {
+        let (root, name) = [typed, real].into_iter().find_map(tool_layout)?;
+        if root.exists() {
+            return None;
+        }
+        let mut candidates = self.named.iter().filter(|(dir, spelling)| {
+            dir.file_name() == Some(name.as_os_str())
+                || Path::new(spelling).file_name() == Some(name.as_os_str())
+        });
+        let (dir, main) = candidates.next()?;
+        if candidates.next().is_some() {
+            return None;
+        }
+        let live = live_root(dir, self.home.as_deref())?;
+        (live.root == *dir && canonical_lossy(&live.target) == *dir).then(|| Match {
+            root: canonical_lossy(&root),
+            target: main.into(),
+            learn: true,
+        })
+    }
+
+    fn learn(&mut self, path: &Path, main: &str) {
+        let Some(path) = path.to_str() else { return };
+        if self.recorded.get(path).is_none_or(|known| known != main) {
+            self.recorded.insert(path.to_owned(), main.to_owned());
+            self.learned.insert(path.to_owned(), main.to_owned());
+        }
     }
 }
 
-/// The worktree root and main checkout for an existing `path` in a linked worktree.
-fn git_main(path: &Path) -> Option<(PathBuf, PathBuf)> {
-    for root in path.ancestors() {
-        let dotgit = root.join(".git");
-        let Ok(meta) = fs::metadata(&dotgit) else {
-            continue;
-        };
-        if !meta.is_file() {
-            return None;
-        }
+fn live_root(real: &Path, home: Option<&Path>) -> Option<Match> {
+    let (root, meta) = real
+        .ancestors()
+        .take_while(|dir| Some(*dir) != home)
+        .find_map(|dir| Some((dir, fs::metadata(dir.join(".git")).ok()?)))?;
+    let dotgit = root.join(".git");
+    let target = if meta.is_dir() {
+        fs::symlink_metadata(dotgit.join("HEAD")).ok()?;
+        root.to_path_buf()
+    } else {
         let text = fs::read_to_string(&dotgit).ok()?;
-        let gitdir = root.join(text.lines().next()?.strip_prefix("gitdir:")?.trim());
-        // Submodules also use a `.git` file but have no `commondir`.
-        let common = fs::read_to_string(gitdir.join("commondir")).ok()?;
-        let common = normalize(&gitdir.join(common.trim()));
-        if common.file_name()? != ".git" {
+        let gitdir = Path::new(text.lines().next()?.strip_prefix("gitdir:")?.trim());
+        if gitdir.has_root() && !gitdir.is_absolute() {
             return None;
         }
-        return Some((root.to_path_buf(), common.parent()?.to_path_buf()));
-    }
-    None
+        let gitdir = normalize(&root.join(gitdir));
+        match main_checkout(&gitdir) {
+            Some(main) if main.starts_with(root) && !gitdir.exists() => return None,
+            Some(main) => main,
+            None if gitdir.exists() => root.to_path_buf(),
+            None => return None,
+        }
+    };
+    Some(Match {
+        root: root.to_path_buf(),
+        target,
+        learn: true,
+    })
+}
+
+fn main_checkout(gitdir: &Path) -> Option<PathBuf> {
+    let recorded = fs::read_to_string(gitdir.join("commondir"))
+        .map(|common| normalize(&gitdir.join(common.trim())))
+        .ok()
+        .filter(|common| common.ends_with(".git"));
+    let common = match recorded {
+        Some(common) => common,
+        None => {
+            let worktrees = gitdir.parent().filter(|p| p.ends_with(".git/worktrees"))?;
+            worktrees.parent()?.to_path_buf()
+        }
+    };
+    Some(common.parent()?.to_path_buf())
 }
 
 /// `<repo>/.claude/worktrees/<name>` maps to `<repo>`. The last such segment is
 /// used; anything above it is resolved again by the caller.
-fn from_claude_layout(path: &Path) -> Option<PathBuf> {
+fn claude_layout(path: &Path) -> Option<Match> {
     let comps: Vec<Component> = path.components().collect();
-    let at = (1..comps.len().saturating_sub(1))
-        .rev()
-        .find(|&i| comps[i].as_os_str() == "worktrees" && comps[i - 1].as_os_str() == ".claude")?;
-    let main: PathBuf = comps[..at - 1].iter().collect();
-    let rest: PathBuf = comps[at + 2..].iter().collect();
-    Some(join(&main, &rest))
+    let at = layout_at(&comps, &[".claude"], 1)?;
+    Some(Match {
+        root: canonical_lossy(&comps[..at + 3].iter().collect::<PathBuf>()),
+        target: comps[..at].iter().collect(),
+        learn: false,
+    })
+}
+
+fn tool_layout(path: &Path) -> Option<(PathBuf, PathBuf)> {
+    let comps: Vec<Component> = path.components().collect();
+    let at = layout_at(&comps, &[".herdr", ".t3"], 2)?;
+    Some((
+        comps[..at + 4].iter().collect(),
+        comps[at + 2..at + 3].iter().collect(),
+    ))
+}
+
+fn layout_at(comps: &[Component], tools: &[&str], below: usize) -> Option<usize> {
+    (0..comps.len().saturating_sub(1 + below)).rev().find(|&i| {
+        comps[i + 1].as_os_str() == "worktrees" && tools.iter().any(|t| comps[i].as_os_str() == *t)
+    })
 }
 
 /// Worktree roots that git still lists for the main checkout at `main`.
@@ -191,31 +277,46 @@ fn linked_worktrees(main: &Path) -> impl Iterator<Item = PathBuf> {
         .into_iter()
         .flatten()
         .filter_map(|entry| {
-            let text = fs::read_to_string(entry.ok()?.path().join("gitdir")).ok()?;
-            let dotgit = PathBuf::from(text.trim());
-            (dotgit.file_name()? == ".git").then(|| dotgit.parent().map(Path::to_path_buf))?
+            let admin = canonicalize(&entry.ok()?.path())?;
+            let text = fs::read_to_string(admin.join("gitdir")).ok()?;
+            let dotgit = normalize(&admin.join(text.trim()));
+            (dotgit.file_name()? == ".git").then(|| dotgit.parent().map(canonical_lossy))?
         })
+}
+
+fn as_typed<'a>(typed: &'a Path, real: &Path) -> Option<&'a Path> {
+    typed.ancestors().find(|dir| canonical_lossy(dir) == real)
+}
+
+fn canonicalize(path: &Path) -> Option<PathBuf> {
+    let real = fs::canonicalize(path).ok()?;
+    if cfg!(windows)
+        && let Some(plain) = real.to_str().and_then(strip_verbatim)
+    {
+        return Some(plain.into());
+    }
+    Some(real)
+}
+
+fn strip_verbatim(path: &str) -> Option<String> {
+    let rest = path.strip_prefix(r"\\?\")?;
+    match rest.strip_prefix(r"UNC\") {
+        Some(share) => Some(format!(r"\\{share}")),
+        None => (rest.as_bytes().get(1) == Some(&b':')).then(|| rest.to_owned()),
+    }
 }
 
 /// `path` with symlinks resolved as far as it still exists.
 fn canonical_lossy(path: &Path) -> PathBuf {
     for base in path.ancestors() {
-        if let Ok(real) = fs::canonicalize(base) {
+        if let Some(real) = canonicalize(base) {
             return match path.strip_prefix(base) {
-                Ok(rest) => join(&real, rest),
-                Err(_) => real,
+                Ok(rest) if !rest.as_os_str().is_empty() => real.join(rest),
+                _ => real,
             };
         }
     }
     path.to_path_buf()
-}
-
-fn join(main: &Path, rest: &Path) -> PathBuf {
-    if rest.as_os_str().is_empty() {
-        main.to_path_buf()
-    } else {
-        main.join(rest)
-    }
 }
 
 /// Resolves `.` and `..` without touching the filesystem.
@@ -237,167 +338,447 @@ fn normalize(path: &Path) -> PathBuf {
 mod tests {
     use super::*;
 
-    #[derive(Default)]
-    struct Fake {
-        recorded: Vec<(String, String)>,
-        projects: Vec<String>,
+    struct Fs {
+        _tmp: tempfile::TempDir,
+        dir: PathBuf,
     }
 
-    impl Lookup for &Fake {
-        fn recorded(&mut self) -> Result<Vec<(String, String)>> {
-            Ok(self.recorded.clone())
+    impl Fs {
+        fn new() -> Fs {
+            let tmp = tempfile::tempdir().unwrap();
+            let dir = if cfg!(unix) {
+                fs::canonicalize(tmp.path()).unwrap()
+            } else {
+                tmp.path().to_path_buf()
+            };
+            Fs { _tmp: tmp, dir }
         }
-        fn named(&mut self, name: &str) -> Result<Vec<String>> {
-            Ok(self
-                .projects
-                .iter()
-                .filter(|p| Path::new(p).file_name().and_then(|n| n.to_str()) == Some(name))
-                .cloned()
-                .collect())
-        }
-        fn projects(&mut self) -> Result<Vec<String>> {
-            Ok(self.projects.clone())
-        }
-    }
 
-    fn resolve(fake: &Fake, path: &str) -> Option<String> {
-        Resolver::new(fake).main_checkout(path).unwrap()
+        fn path(&self, rel: &str) -> String {
+            s(&self.dir.join(rel))
+        }
+
+        fn mkdir(&self, rel: &str) -> String {
+            fs::create_dir_all(self.dir.join(rel)).unwrap();
+            self.path(rel)
+        }
+
+        fn write(&self, rel: &str, text: &str) {
+            let file = self.dir.join(rel);
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            fs::write(file, text).unwrap();
+        }
+
+        fn remove(&self, rel: &str) {
+            fs::remove_dir_all(self.dir.join(rel)).unwrap();
+        }
+
+        fn repo(&self, rel: &str) -> String {
+            self.write(&format!("{rel}/.git/HEAD"), "ref: refs/heads/main\n");
+            self.path(rel)
+        }
+
+        /// Laid out the way `git worktree add` writes it.
+        fn worktree(&self, main: &str, rel: &str) -> String {
+            let name = Path::new(rel).file_name().unwrap().to_str().unwrap();
+            let admin = format!("{main}/.git/worktrees/{name}");
+            self.write(&format!("{admin}/commondir"), "../..\n");
+            self.write(
+                &format!("{admin}/gitdir"),
+                &format!("{}\n", self.path(&format!("{rel}/.git"))),
+            );
+            self.write(
+                &format!("{rel}/.git"),
+                &format!("gitdir: {}\n", self.path(&admin)),
+            );
+            self.path(rel)
+        }
+
+        #[cfg(unix)]
+        fn link(&self, target: &str, rel: &str) -> String {
+            std::os::unix::fs::symlink(self.dir.join(target), self.dir.join(rel)).unwrap();
+            self.path(rel)
+        }
     }
 
     fn s(p: &Path) -> String {
         p.to_str().unwrap().to_owned()
     }
 
-    /// A main checkout at `<tmp>/repo` and a linked worktree at `<tmp>/wt/feature`,
-    /// laid out the way `git worktree add` writes them.
-    fn repo_with_worktree() -> (tempfile::TempDir, PathBuf, PathBuf) {
-        let tmp = tempfile::tempdir().unwrap();
-        let main = tmp.path().join("repo");
-        let admin = main.join(".git/worktrees/feature");
-        fs::create_dir_all(&admin).unwrap();
-        fs::write(admin.join("commondir"), "../..\n").unwrap();
-        let wt = tmp.path().join("wt/feature");
-        fs::create_dir_all(wt.join("src")).unwrap();
-        fs::write(wt.join(".git"), format!("gitdir: {}\n", admin.display())).unwrap();
-        fs::write(
-            admin.join("gitdir"),
-            format!("{}\n", wt.join(".git").display()),
+    fn resolver(recorded: &[(&str, &str)], projects: &[&str]) -> Resolver {
+        Resolver::new(
+            recorded.iter().map(|(p, m)| ((*p).into(), (*m).into())),
+            projects.iter().map(|p| (*p).into()),
+            None,
         )
-        .unwrap();
-        (tmp, main, wt)
+    }
+
+    fn resolve(recorded: &[(&str, &str)], projects: &[&str], path: &str) -> Option<String> {
+        resolver(recorded, projects).repo_root(path)
     }
 
     #[test]
     fn existing_worktree_maps_to_main_checkout_and_is_learned() {
-        let (_tmp, main, wt) = repo_with_worktree();
-        let fake = Fake::default();
-        let mut r = Resolver::new(&fake);
-        assert_eq!(r.main_checkout(&s(&wt)).unwrap(), Some(s(&main)));
-        assert_eq!(
-            r.main_checkout(&s(&wt.join("src"))).unwrap(),
-            Some(s(&main.join("src")))
-        );
-        assert_eq!(r.learned, [(s(&wt), s(&main))]);
+        let fs = Fs::new();
+        let main = fs.repo("repo");
+        let wt = fs.worktree("repo", "wt/feature");
+        let src = fs.mkdir("wt/feature/src");
+        let mut r = resolver(&[], &[]);
+        assert_eq!(r.repo_root(&wt), Some(main.clone()));
+        assert_eq!(r.repo_root(&src), Some(main.clone()));
+        assert_eq!(r.learned.get(&wt), Some(&main));
+        assert_eq!(r.learned.get(&main), Some(&main));
+
+        let mut again = Resolver::new(r.learned, [], None);
+        again.repo_root(&src);
+        assert!(again.learned.is_empty());
     }
 
     #[test]
     fn main_checkout_and_plain_dirs_are_unchanged() {
-        let (tmp, main, _wt) = repo_with_worktree();
-        let fake = Fake::default();
-        assert_eq!(resolve(&fake, &s(&main)), None);
-        assert_eq!(resolve(&fake, &s(tmp.path())), None);
+        let fs = Fs::new();
+        let main = fs.repo("repo");
+        assert_eq!(resolve(&[], &[], &main), None);
+        assert_eq!(resolve(&[], &[], &s(&fs.dir)), None);
+        assert_eq!(resolve(&[], &[], "src"), None);
     }
 
     #[test]
-    fn submodule_is_not_a_worktree() {
-        let tmp = tempfile::tempdir().unwrap();
-        let modules = tmp.path().join("repo/.git/modules/sub");
-        fs::create_dir_all(&modules).unwrap();
-        let sub = tmp.path().join("repo/sub");
-        fs::create_dir_all(&sub).unwrap();
-        fs::write(sub.join(".git"), "gitdir: ../.git/modules/sub\n").unwrap();
-        assert_eq!(resolve(&Fake::default(), &s(&sub)), None);
+    fn subdirectory_maps_to_the_repo_root() {
+        let fs = Fs::new();
+        let main = fs.repo("repo");
+        let sub = fs.mkdir("repo/crates/x");
+        assert_eq!(resolve(&[], &[], &sub), Some(main.clone()));
+        assert_eq!(resolve(&[], &[], &fs.path("repo/gone/x")), Some(main));
+    }
+
+    #[test]
+    fn invalid_git_dir_ends_the_walk() {
+        let fs = Fs::new();
+        fs.repo("repo");
+        fs.mkdir("repo/bad/.git");
+        let sub = fs.mkdir("repo/bad/src");
+        assert_eq!(resolve(&[], &[], &sub), None);
+    }
+
+    #[test]
+    fn recorded_repo_resolves_after_it_is_gone() {
+        let fs = Fs::new();
+        let main = fs.repo("repo");
+        let sub = fs.mkdir("repo/src");
+        let mut r = resolver(&[], &[]);
+        r.repo_root(&sub);
+        fs.remove("repo");
+        assert_eq!(resolve(&[], &[], &sub), None);
+        let mut r = Resolver::new(r.learned, [], None);
+        assert_eq!(r.repo_root(&sub), Some(main.clone()));
+        assert_eq!(r.repo_root(&main), None);
+    }
+
+    #[test]
+    fn submodule_is_its_own_root() {
+        let fs = Fs::new();
+        fs.repo("repo");
+        fs.mkdir("repo/.git/modules/sub");
+        fs.write("repo/sub/.git", "gitdir: ../.git/modules/sub\n");
+        let sub = fs.path("repo/sub");
+        assert_eq!(resolve(&[], &[], &sub), None);
+        assert_eq!(resolve(&[], &[], &fs.mkdir("repo/sub/src")), Some(sub));
+    }
+
+    #[test]
+    fn worktree_of_a_bare_repo_is_its_own_root() {
+        let fs = Fs::new();
+        fs.write("app.git/worktrees/w1/commondir", "../..\n");
+        fs.write("w1/.git", "gitdir: ../app.git/worktrees/w1\n");
+        let src = fs.mkdir("w1/src");
+        assert_eq!(resolve(&[], &[], &src), Some(fs.path("w1")));
+    }
+
+    #[test]
+    fn git_file_is_enough_when_the_main_checkout_is_hidden() {
+        let fs = Fs::new();
+        fs.repo("repo");
+        let wt = fs.worktree("repo", "wt/w1");
+        fs.remove("repo");
+        assert_eq!(resolve(&[], &[], &wt), Some(fs.path("repo")));
+    }
+
+    #[test]
+    fn relative_gitdirs_are_resolved() {
+        let fs = Fs::new();
+        let main = fs.repo("repo");
+        let wt = fs.worktree("repo", "wt/w1");
+        fs.write("wt/w1/.git", "gitdir: ../../repo/.git/worktrees/w1\n");
+        fs.write("repo/.git/worktrees/w1/gitdir", "../../../../wt/w1/.git\n");
+        assert_eq!(resolve(&[], &[], &wt), Some(main.clone()));
+        fs.remove("wt");
+        assert_eq!(resolve(&[], &[&main], &wt), Some(main));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn relative_gitdir_is_resolved_from_the_canonical_worktree_root() {
+        let fs = Fs::new();
+        let main = fs.repo("repo");
+        fs.worktree("repo", "wt/w1");
+        fs.write("wt/w1/.git", "gitdir: ../../repo/.git/worktrees/w1\n");
+        fs.mkdir("a/b/c");
+        let link = fs.link("wt/w1", "a/b/c/link");
+        assert_eq!(resolve(&[], &[], &link), Some(main));
+    }
+
+    #[test]
+    fn deleted_paths_in_a_live_nested_repo_map_to_the_nested_repo() {
+        let fs = Fs::new();
+        let main = fs.repo("repo");
+        let nested = fs.repo("repo/nested");
+        let recorded = [(main.as_str(), main.as_str())];
+        for gone in ["gone/src", ".claude/worktrees/w1/src"] {
+            let path = format!("{nested}/{gone}");
+            assert_eq!(resolve(&recorded, &[], &path), Some(nested.clone()));
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn deleted_paths_in_a_nested_repo_resolve_through_a_recorded_spelling() {
+        let fs = Fs::new();
+        let main = fs.repo("deep/er/repo");
+        let nested = fs.repo("deep/er/repo/nested");
+        let link = fs.link("deep/er/repo", "link");
+        let recorded = [
+            (main.as_str(), main.as_str()),
+            (link.as_str(), main.as_str()),
+        ];
+        for gone in ["gone/src", ".claude/worktrees/w1/src"] {
+            let path = format!("{link}/nested/{gone}");
+            assert_eq!(
+                resolve(&recorded, &[&main, &nested], &path),
+                Some(nested.clone())
+            );
+        }
+    }
+
+    #[test]
+    fn folders_of_a_recorded_root_without_git_stay_separate() {
+        let fs = Fs::new();
+        let main = fs.mkdir("repo");
+        let sub = fs.mkdir("repo/src");
+        let recorded = [(main.as_str(), main.as_str())];
+        assert_eq!(resolve(&recorded, &[], &sub), None);
+        assert_eq!(resolve(&recorded, &[], &fs.path("repo/gone")), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn folders_under_a_recorded_spelling_without_git_stay_separate() {
+        let fs = Fs::new();
+        let main = fs.mkdir("repo");
+        fs.mkdir("repo/src");
+        let link = fs.link("repo", "link");
+        let recorded = [
+            (main.as_str(), main.as_str()),
+            (link.as_str(), main.as_str()),
+        ];
+        assert_eq!(resolve(&recorded, &[], &format!("{link}/src")), None);
+    }
+
+    #[test]
+    fn home_is_never_a_root() {
+        let fs = Fs::new();
+        let home = fs.repo("home");
+        let config = fs.mkdir("home/.config/app");
+        let wt = fs.worktree("home", "wt/dotfiles");
+        let app = fs.repo("home/p/App");
+        let src = fs.mkdir("home/p/App/src");
+        let gone = format!("{home}/.claude/worktrees/w1");
+        let recorded = [(home.clone(), home.clone()), (wt.clone(), home.clone())];
+        let mut r = Resolver::new(recorded, [home.clone()], Some(home.into()));
+        for path in [&config, &wt, &gone] {
+            assert_eq!(r.repo_root(path), None);
+        }
+        assert_eq!(r.repo_root(&src), Some(app));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn symlinked_home_is_never_a_root() {
+        let fs = Fs::new();
+        let real = fs.repo("var/home");
+        fs.mkdir("var/home/notes");
+        let link = fs.link("var/home", "home");
+        for home in [&real, &link] {
+            let mut r = Resolver::new([], [], Some(home.into()));
+            assert_eq!(r.repo_root(&format!("{link}/notes")), None);
+            assert_eq!(r.repo_root(&format!("{real}/notes")), None);
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn spelling_prefers_canonical_then_smallest_stored_then_typed() {
+        let fs = Fs::new();
+        let main = fs.repo("repo");
+        fs.mkdir("repo/src");
+        let a = fs.link("repo", "a");
+        let b = fs.link("repo", "b");
+        let src = format!("{b}/src");
+        assert_eq!(resolve(&[], &[&a, &main], &src), Some(main));
+        assert_eq!(resolve(&[], &[&b, &a], &src), Some(a));
+        assert_eq!(resolve(&[], &[], &src), Some(b));
     }
 
     #[cfg(unix)]
     #[test]
     fn main_checkout_keeps_the_stored_symlinked_spelling() {
-        let (tmp, main, wt) = repo_with_worktree();
-        let link = tmp.path().join("link");
-        std::os::unix::fs::symlink(tmp.path(), &link).unwrap();
-        let stored = s(&link.join("repo"));
-        let fake = Fake {
-            projects: vec![stored.clone()],
-            ..Fake::default()
-        };
-        assert_ne!(stored, s(&main));
-        assert_eq!(resolve(&fake, &s(&wt)), Some(stored));
+        let fs = Fs::new();
+        fs.repo("repo");
+        let wt = fs.worktree("repo", "wt/w1");
+        let link = fs.link("repo", "link");
+        assert_eq!(resolve(&[], &[&link], &wt), Some(link));
     }
 
     #[test]
     fn deleted_claude_worktree_maps_by_layout() {
-        let fake = Fake::default();
-        assert_eq!(
-            resolve(&fake, "/nonexistent/p/App/.claude/worktrees/issue-1"),
-            Some("/nonexistent/p/App".into())
-        );
-        assert_eq!(
-            resolve(
-                &fake,
-                "/nonexistent/p/App/.claude/worktrees/issue-1/crates/x"
-            ),
-            Some("/nonexistent/p/App/crates/x".into())
-        );
+        for path in [
+            "/nonexistent/p/App/.claude/worktrees/issue-1",
+            "/nonexistent/p/App/.claude/worktrees/issue-1/crates/x",
+        ] {
+            assert_eq!(resolve(&[], &[], path), Some("/nonexistent/p/App".into()));
+        }
     }
 
     #[test]
     fn deleted_nested_worktree_resolves_to_the_main_checkout() {
-        let fake = Fake {
-            recorded: vec![(
-                "/nonexistent/.herdr/worktrees/App/w1".into(),
-                "/nonexistent/p/App".into(),
-            )],
-            ..Fake::default()
-        };
         assert_eq!(
             resolve(
-                &fake,
+                &[("/nonexistent/.herdr/worktrees/App/w1", "/nonexistent/p/App")],
+                &[],
                 "/nonexistent/.herdr/worktrees/App/w1/.claude/worktrees/foo/src"
             ),
-            Some("/nonexistent/p/App/src".into())
+            Some("/nonexistent/p/App".into())
         );
     }
 
     #[test]
-    fn deleted_worktree_maps_by_recorded_mapping_only() {
-        let fake = Fake {
-            recorded: vec![(
-                "/nonexistent/.herdr/worktrees/App/w1".into(),
-                "/nonexistent/p/App".into(),
-            )],
-            projects: vec!["/nonexistent/p/App".into(), "/nonexistent/q/Other".into()],
-        };
-        assert_eq!(
-            resolve(&fake, "/nonexistent/.herdr/worktrees/App/w1/src"),
-            Some("/nonexistent/p/App/src".into())
-        );
-        // Same repo name, but no evidence it belongs to the stored project.
-        assert_eq!(resolve(&fake, "/nonexistent/.herdr/worktrees/App/w2"), None);
-        assert_eq!(resolve(&fake, "/data/worktrees/Other/tmp"), None);
-        assert_eq!(resolve(&fake, "/nonexistent/p/App"), None);
+    fn deleted_worktree_maps_by_git_admin_dir_and_is_learned() {
+        let fs = Fs::new();
+        let main = fs.repo("repo");
+        let wt = fs.worktree("repo", "wt/w1");
+        fs.remove("wt");
+        let mut r = resolver(&[], &[&main]);
+        assert_eq!(r.repo_root(&format!("{wt}/src")), Some(main.clone()));
+        assert_eq!(r.learned.get(&wt), Some(&main));
     }
 
     #[test]
-    fn deleted_worktree_maps_by_git_admin_dir() {
-        let (_tmp, main, wt) = repo_with_worktree();
-        fs::remove_dir_all(&wt).unwrap();
-        let fake = Fake {
-            projects: vec![s(&main)],
-            ..Fake::default()
-        };
+    fn leftover_worktree_folder_still_maps_to_the_main_checkout() {
+        let fs = Fs::new();
+        let main = fs.repo("repo");
+        let wt = fs.mkdir("wt/w1");
+        let src = fs.mkdir("wt/w1/src");
+        let recorded = [(wt.as_str(), main.as_str())];
+        assert_eq!(resolve(&recorded, &[], &src), Some(main));
+    }
+
+    #[test]
+    fn deepest_match_wins_over_a_live_repo_around_it() {
+        let fs = Fs::new();
+        let main = fs.repo("repo");
+        let outer = fs.repo("outer");
+        let wt = fs.path("outer/wt/w1");
+        let recorded = [(wt.as_str(), main.as_str())];
         assert_eq!(
-            resolve(&fake, &s(&wt.join("src"))),
-            Some(s(&main.join("src")))
+            resolve(&recorded, &[&outer], &format!("{wt}/src")),
+            Some(main.clone())
         );
+        assert_eq!(resolve(&recorded, &[], &fs.path("outer/wt")), Some(outer));
+    }
+
+    #[test]
+    fn recorded_repo_wins_over_a_stale_worktree_entry() {
+        let fs = Fs::new();
+        let main = fs.repo("repo");
+        let reused = fs.worktree("repo", "wt/w1");
+        fs.remove("wt");
+        let recorded = [(reused.as_str(), reused.as_str())];
+        assert_eq!(resolve(&recorded, &[&main], &reused), None);
+        assert_eq!(resolve(&[], &[&main], &reused), Some(main));
+    }
+
+    #[test]
+    fn worktree_listed_by_two_repos_is_not_matched() {
+        let fs = Fs::new();
+        let main = fs.repo("repo");
+        let copy = fs.repo("copy");
+        let wt = fs.worktree("repo", "wt/w1");
+        fs.worktree("copy", "wt/w1");
+        fs.remove("wt");
+        assert_eq!(resolve(&[], &[&main, &main], &wt), Some(main.clone()));
+        assert_eq!(resolve(&[], &[&main, &copy], &wt), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn windows_gitdir_is_not_read_as_a_relative_path() {
+        let fs = Fs::new();
+        fs.write("wt/w1/.git", "gitdir: C:/code/App/.git/worktrees/w1\n");
+        assert_eq!(resolve(&[], &[], &fs.path("wt/w1")), None);
+    }
+
+    #[test]
+    fn verbatim_prefix_is_stripped() {
+        assert_eq!(strip_verbatim(r"\\?\C:\repo").as_deref(), Some(r"C:\repo"));
+        assert_eq!(
+            strip_verbatim(r"\\?\UNC\srv\x").as_deref(),
+            Some(r"\\srv\x")
+        );
+        assert_eq!(strip_verbatim(r"\\?\Volume{1}\x"), None);
+        assert_eq!(strip_verbatim(r"C:\repo"), None);
+    }
+
+    fn by_name(roots: &[&str], path: &str) -> Option<String> {
+        let mut r = resolver(&[], roots);
+        r.match_names(roots.iter().map(|p| (*p).to_owned()));
+        r.repo_root(path)
+    }
+
+    #[test]
+    fn deleted_tool_worktree_maps_to_the_only_repo_of_that_name() {
+        let fs = Fs::new();
+        let app = fs.repo("p/App");
+        for tool in [".herdr", ".t3"] {
+            let wt = fs.path(&format!("{tool}/worktrees/App/w1"));
+            let src = format!("{wt}/src");
+            let mut r = resolver(&[], &[&app]);
+            assert_eq!(r.repo_root(&src), None);
+            r.match_names([app.clone()]);
+            assert_eq!(r.repo_root(&src), Some(app.clone()));
+            assert_eq!(r.learned.get(&wt), Some(&app));
+        }
+        let other = fs.path("worktrees/App/w1");
+        assert_eq!(by_name(&[&app], &other), None);
+        let existing = fs.mkdir(".herdr/worktrees/App/w2");
+        assert_eq!(by_name(&[&app], &existing), None);
+        assert_eq!(by_name(&[&app], &format!("{existing}/gone")), None);
+    }
+
+    #[test]
+    fn name_matching_needs_exactly_one_visible_repo() {
+        let fs = Fs::new();
+        let app = fs.repo("p/App");
+        let second = fs.repo("q/App");
+        let hidden = fs.path("hidden/App");
+        let no_git = fs.mkdir("plain/App");
+        let wt = fs.path(".herdr/worktrees/App/w1");
+        let in_worktree = fs.path(".herdr/worktrees/App/w2/sub/App");
+        assert_eq!(by_name(&[], &wt), None);
+        assert_eq!(by_name(&[&fs.path("p/Other")], &wt), None);
+        assert_eq!(by_name(&[&app, &second], &wt), None);
+        assert_eq!(by_name(&[&app, &hidden], &wt), None);
+        assert_eq!(by_name(&[&hidden], &wt), None);
+        assert_eq!(by_name(&[&no_git], &wt), None);
+        assert_eq!(by_name(&[&app, &in_worktree], &wt), Some(app));
     }
 }

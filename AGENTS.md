@@ -3,7 +3,8 @@
 TokenBurnTrack reads the local log files of AI coding agents ("harnesses"), turns them
 into token usage and cost, stores them in a local SQLite database and shows them in a
 desktop app (GPUI). A headless daemon collects on a schedule while the app is closed.
-Nothing is ever sent off the machine, and harness source files are only ever read.
+Usage data leaves the machine only if the user connects their own sync server, and harness
+source files are only ever read.
 
 ## Workspace
 
@@ -16,6 +17,7 @@ Rust workspace, edition 2024, toolchain pinned in `rust-toolchain.toml`.
 | `tbt-pricing` | Model prices (LiteLLM data) |
 | `tbt-store` | SQLite schema, migrations, ingest and queries |
 | `tbt-collector` | Adapter registry, ingest pipeline, collector lock, scheduler, config |
+| `tbt-sync` | Client for the sync server: account file, push and pull. Only `tbt-app` may depend on it, so `tbt-daemon` stays free of network code |
 | `tbt-daemon` | `tbt-daemon` binary and `install`/`uninstall` for systemd, launchd and Task Scheduler |
 | `tbt-app` | `tbt-app` desktop app |
 
@@ -34,7 +36,8 @@ scripts/cargo build --release
 Run `scripts/check.sh` for the crates you touched before you call a change done. Clippy
 runs with `-D warnings`, so any warning fails.
 
-Full build, install and release details: [docs/install.md](docs/install.md).
+Build and install details: [docs/install.md](docs/install.md). Tests, performance harnesses and
+release packages: [docs/development.md](docs/development.md).
 
 ## Ways to break the user's machine
 
@@ -46,6 +49,8 @@ The tool runs against the developer's real data and desktop. Never:
   `tbt-daemon` without a scratch data dir writes there.
 - **Run `tbt-daemon install` or `uninstall` for real.** They change the user's systemd,
   launchd or Task Scheduler setup and desktop entries. `--dry-run` is fine.
+- **Use a real sync server or the real `sync_account.json` in tests.** Use the in-process
+  test server in `crates/tbt-sync/tests`, or a local server with scratch data.
 - **Kill `tbt-app` or `tbt-daemon` by name or pattern.** Kill only a PID you started.
 - **Run the app under `dbus-run-session`** (for example with a nested `kwin_wayland
   --virtual` for screenshots). It leaves the Flatpak document portal unmounted, and every
@@ -58,7 +63,7 @@ The tool runs against the developer's real data and desktop. Never:
 - For a database built from the fixtures:
   `TBT_DATA_DIR=<D> scripts/cargo run -p tbt-app --example fixture_db`.
 - For a large synthetic database, use the `perf` example in `tbt-store` (see
-  [docs/install.md](docs/install.md#performance-harnesses)).
+  [docs/development.md](docs/development.md#performance-harnesses)).
 - To test against a real database, copy `tbt.sqlite` into the scratch directory. Never
   symlink it.
 
@@ -114,7 +119,8 @@ prices, cursors or sessions. The most important rules:
 
 ## Documentation
 
-- `docs/` is for users: installing, configuring, which harnesses are read. Update it
-  when behavior, configuration or installation changes.
+- `docs/` is for users: installing, configuring, synchronizing, which harnesses are read.
+  `docs/development.md` is the exception, for contributors. Update them when behavior,
+  configuration or installation changes.
 - Don't document every feature or narrate control flow.
 - When a decision changes, update or remove the docs that describe it.

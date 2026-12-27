@@ -5,6 +5,7 @@ use serde_json::value::RawValue;
 use tbt_core::{Decimal, LongContextTier, ModelPrice, PriceSource, Timestamp};
 
 use crate::Result;
+use crate::api::validate;
 
 const ROUTE_PREFIXES: &[&str] = &[
     "anthropic",
@@ -17,18 +18,26 @@ const ROUTE_PREFIXES: &[&str] = &[
 
 const ACCEPTED_MODES: &[&str] = &["chat", "completion", "responses"];
 
+const PROVIDERS: &[(&str, &str, u8)] = &[
+    ("anthropic", "anthropic", 0),
+    ("openai", "openai", 0),
+    ("text-completion-openai", "openai", 1),
+    ("gemini", "google", 0),
+    ("vertex_ai-language-models", "google", 1),
+    ("deepseek", "deepseek", 0),
+    ("xai", "xai", 0),
+    ("mistral", "mistral", 0),
+];
+
 fn map_provider(litellm_provider: &str) -> Option<(&'static str, u8)> {
-    Some(match litellm_provider {
-        "anthropic" => ("anthropic", 0),
-        "openai" => ("openai", 0),
-        "text-completion-openai" => ("openai", 1),
-        "gemini" => ("google", 0),
-        "vertex_ai-language-models" => ("google", 1),
-        "deepseek" => ("deepseek", 0),
-        "xai" => ("xai", 0),
-        "mistral" => ("mistral", 0),
-        _ => return None,
-    })
+    PROVIDERS
+        .iter()
+        .find(|(name, _, _)| *name == litellm_provider)
+        .map(|&(_, provider, rank)| (provider, rank))
+}
+
+pub fn litellm_covers(provider: &str) -> bool {
+    PROVIDERS.iter().any(|(_, mapped, _)| *mapped == provider)
 }
 
 type Entry<'a> = BTreeMap<String, &'a RawValue>;
@@ -107,6 +116,7 @@ fn entry_to_price(key: &str, entry: &Entry, now: Timestamp) -> Option<(ModelPric
         long_context,
         source: PriceSource::Imported,
     };
+    validate(&price).ok()?;
     Some((price, rank))
 }
 
@@ -225,6 +235,44 @@ mod tests {
         assert_eq!(decimal_from_json("e5"), None);
         assert_eq!(decimal_from_json("1e"), None);
         assert_eq!(decimal_from_json("1e-40"), None);
+    }
+
+    #[test]
+    fn covers_the_providers_it_maps_to() {
+        for provider in [
+            "anthropic",
+            "openai",
+            "google",
+            "deepseek",
+            "xai",
+            "mistral",
+        ] {
+            assert!(litellm_covers(provider), "{provider}");
+        }
+        for provider in ["gemini", "lmstudio", "ollama", ""] {
+            assert!(!litellm_covers(provider), "{provider}");
+        }
+    }
+
+    #[test]
+    fn skips_rows_with_a_negative_rate() {
+        let json = r#"{
+            "gemini/both": {"litellm_provider": "gemini",
+                "input_cost_per_token": -1, "output_cost_per_token": -1},
+            "both": {"litellm_provider": "vertex_ai-language-models",
+                "input_cost_per_token": 2e-6, "output_cost_per_token": 8e-6},
+            "bad-cache": {"litellm_provider": "openai", "cache_read_input_token_cost": -1e-7,
+                "input_cost_per_token": 1e-6, "output_cost_per_token": 1e-6},
+            "good": {"litellm_provider": "openai",
+                "input_cost_per_token": 1e-6, "output_cost_per_token": 1e-6}
+        }"#;
+        let prices = parse(json, Timestamp::UNIX_EPOCH).unwrap();
+        let kept: Vec<_> = prices
+            .iter()
+            .map(|p| (p.model_pattern.as_str(), p.input_per_mtok))
+            .collect();
+        assert_eq!(kept, [("both", d("2")), ("good", d("1"))]);
+        crate::PriceCatalog::load(prices).unwrap();
     }
 
     #[test]

@@ -76,17 +76,43 @@ fn harness_chips_are_centered_in_the_top_bar(cx: &mut TestAppContext) {
     );
 }
 
-#[gpui::test]
-fn narrow_window_keeps_top_bar_groups_apart(cx: &mut TestAppContext) {
-    let mut cx = open(cx, true, Some(size(px(1100.), px(800.))));
+fn assert_top_bar_fits(cx: &mut TestAppContext, width: f32) {
+    let mut cx = open(cx, true, Some(size(px(width), px(800.))));
     let ranges = cx.debug_bounds("date-ranges").unwrap();
     let sidebar = cx.debug_bounds("sidebar").unwrap();
     let chips = cx.debug_bounds("harness-chips").unwrap();
-    let sync = cx.debug_bounds("sync-now").unwrap();
+    let metric = cx.debug_bounds("dashboard-metric").unwrap();
     assert!(ranges.right() <= chips.left());
-    assert!(chips.right() <= sync.left());
+    assert!(chips.right() <= metric.left());
     let viewport = cx.update(|window, _| window.viewport_size());
-    assert!(sync.right() <= viewport.width - sidebar.left());
+    assert!(metric.right() <= viewport.width - sidebar.left());
+    let resolution = cx.debug_bounds("resolution-menu").unwrap();
+    assert!(resolution.right() <= ranges.right());
+}
+
+#[gpui::test]
+fn narrow_window_keeps_top_bar_groups_apart(cx: &mut TestAppContext) {
+    assert_top_bar_fits(cx, 1200.);
+}
+
+#[gpui::test]
+fn top_bar_fits_with_three_harness_chips(cx: &mut TestAppContext) {
+    assert_top_bar_fits(cx, 1280.);
+}
+
+#[gpui::test]
+fn sync_sits_at_the_bottom_of_the_sidebar_above_the_github_link(cx: &mut TestAppContext) {
+    let mut cx = open(cx, true, None);
+    let sidebar = cx.debug_bounds("sidebar").unwrap();
+    let sync = cx.debug_bounds("sync-now").expect("sync button is drawn");
+    let status = cx
+        .debug_bounds("sync-status")
+        .expect("sync status is drawn");
+    let link = cx.debug_bounds("github-link").unwrap();
+    assert!(sync.right() <= sidebar.right());
+    assert!(status.left() >= sidebar.left());
+    assert!(sync.bottom() <= link.top());
+    assert!(sync.top() > sidebar.center().y);
 }
 
 #[test]

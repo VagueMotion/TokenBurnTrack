@@ -313,13 +313,13 @@ impl Collector {
         });
 
         let mut report = writer.report;
-        match store.merge_worktree_projects() {
+        match store.fold_projects_into_repos() {
             Ok(0) => {}
-            Ok(n) => tracing::info!(projects = n, "worktree projects folded into main projects"),
+            Ok(n) => tracing::info!(projects = n, "projects folded into their git repositories"),
             Err(e) => report.errors.push(RunError {
                 harness: None,
                 source: None,
-                message: format!("folding worktree projects failed: {e}"),
+                message: format!("folding projects into their git repositories failed: {e}"),
             }),
         }
         if let Some(days) = self.config.raw_json_retention_days {

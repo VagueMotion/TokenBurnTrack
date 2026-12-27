@@ -3,16 +3,20 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, Context, Entity, IntoElement, ParentElement, Render, Styled, Subscription, Task,
-    Window, div, prelude::*, px,
+    AnyElement, App, ClipboardItem, Context, Entity, IntoElement, ParentElement, Render, Styled,
+    Subscription, Task, Window, div, prelude::*, px,
 };
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::input::{InputEvent, Textarea, TextareaState};
+use gpui_component::scroll::ScrollableElement;
 use gpui_component::switch::Switch;
-use gpui_component::{ActiveTheme, Disableable, Sizable, StyledExt, h_flex, v_flex};
+use gpui_component::tooltip::Tooltip;
+use gpui_component::{
+    ActiveTheme, Disableable, Icon, IconName, Sizable, StyledExt, h_flex, v_flex,
+};
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
-use tbt_collector::{CollectorConfig, builtin_adapters};
+use tbt_collector::builtin_adapters;
 use tbt_core::{HarnessId, ParseWarning};
 use tbt_store::{HarnessConfig, HarnessStatus, IngestRunSummary, Store, StoreError};
 
@@ -21,14 +25,16 @@ use crate::app_state::{AppState, AppStateEvent, relative_time};
 use crate::charts::format::{fmt_count, fmt_duration};
 use crate::data::{self, DataSource};
 use crate::palette::harness_color;
+use crate::server_sync::load_config;
 use crate::ui::{self, Col};
 
 const RUN_LIMIT: usize = 20;
 const READ_ONLY_TIP: &str = "Mock data is read-only; start the app with a data directory to edit";
 const SAVED_NOTICE: &str = "Saved. The change takes effect on the next sync.";
+const COPY_TIP: &str = "Click to copy all warnings and errors";
 
-pub fn default_roots() -> HashMap<HarnessId, Vec<PathBuf>> {
-    let config = CollectorConfig::load_default().unwrap_or_default();
+pub fn default_roots(config_path: Option<&Path>) -> HashMap<HarnessId, Vec<PathBuf>> {
+    let config = load_config(config_path).unwrap_or_default();
     builtin_adapters(&config)
         .iter()
         .map(|a| (a.id(), a.default_roots()))
@@ -172,8 +178,11 @@ pub struct HarnessesData {
 }
 
 impl HarnessesData {
-    pub fn load(data: &dyn DataSource) -> anyhow::Result<HarnessesData> {
-        let defaults = default_roots();
+    pub fn load(
+        data: &dyn DataSource,
+        config_path: Option<&Path>,
+    ) -> anyhow::Result<HarnessesData> {
+        let defaults = default_roots(config_path);
         let cards = data
             .harness_status()?
             .into_iter()
@@ -216,6 +225,7 @@ struct Notice {
 pub struct HarnessesPage {
     app_state: Entity<AppState>,
     data: Arc<dyn DataSource>,
+    config_path: Option<PathBuf>,
     state: Loadable<HarnessesData>,
     editor: Option<RootsEditor>,
     busy: Option<HarnessId>,
@@ -239,6 +249,7 @@ impl HarnessesPage {
     pub fn new(
         app_state: Entity<AppState>,
         data: Arc<dyn DataSource>,
+        config_path: Option<PathBuf>,
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -250,6 +261,7 @@ impl HarnessesPage {
         let mut page = HarnessesPage {
             app_state,
             data,
+            config_path,
             state: Loadable::Loading,
             editor: None,
             busy: None,
@@ -264,9 +276,10 @@ impl HarnessesPage {
 
     pub fn reload(&mut self, cx: &mut Context<Self>) {
         let data = self.data.clone();
+        let config_path = self.config_path.clone();
         self._load = spawn_load(
             cx,
-            move || HarnessesData::load(&*data),
+            move || HarnessesData::load(&*data, config_path.as_deref()),
             |this, state, _| this.state = state,
         );
     }
@@ -544,37 +557,88 @@ impl HarnessesPage {
                 .child(div().text_sm().text_color(fg).child(value))
         };
         let errors = h.last_warnings.iter().filter(|w| is_error(w)).count();
-        let warnings =
+        let warnings: AnyElement = if h.last_warnings.is_empty() {
+            div()
+                .text_xs()
+                .text_color(muted)
+                .child("No warnings in the latest run")
+                .into_any_element()
+        } else {
+            let all_text = h
+                .last_warnings
+                .iter()
+                .map(warning_text)
+                .collect::<Vec<_>>()
+                .join("\n");
             v_flex()
                 .gap_1()
-                .child(div().text_xs().text_color(muted).child(
-                    match (h.last_warnings.len(), errors) {
-                        (0, _) => "No warnings in the latest run".to_owned(),
-                        (n, 0) => format!("Warnings in the latest run ({n})"),
-                        (n, e) => format!("Warnings in the latest run ({n}, {e} errors)"),
-                    },
-                ))
-                .when(!h.last_warnings.is_empty(), |d| {
-                    d.child(
-                        div()
-                            .id(("warnings", ix))
-                            .max_h(px(140.))
-                            .overflow_y_scroll()
-                            .rounded_md()
-                            .border_1()
-                            .border_color(border)
-                            .p_2()
-                            .children(h.last_warnings.iter().map(|w| {
-                                let error = is_error(w);
-                                div()
-                                    .text_xs()
-                                    .font_family("monospace")
-                                    .text_color(if error { danger } else { warn })
-                                    .when(error, |d| d.font_semibold())
-                                    .child(warning_text(w))
-                            })),
-                    )
-                });
+                .child(
+                    h_flex()
+                        .items_center()
+                        .child(div().flex_1().text_xs().text_color(muted).child(
+                            match (h.last_warnings.len(), errors) {
+                                (0, _) => "No warnings in the latest run".to_owned(),
+                                (n, 0) => format!("Warnings in the latest run ({n})"),
+                                (n, e) => format!("Warnings in the latest run ({n}, {e} errors)"),
+                            },
+                        ))
+                        .child(
+                            div()
+                                .id(("warnings-copy", ix))
+                                .tooltip(move |window, cx| {
+                                    Tooltip::new(COPY_TIP.to_owned()).build(window, cx)
+                                })
+                                .cursor_pointer()
+                                .px_1()
+                                .rounded(px(4.))
+                                .text_color(muted)
+                                .hover(|s| s.text_color(fg))
+                                .on_click({
+                                    let all_text = all_text.clone();
+                                    move |_: &gpui::ClickEvent, _: &mut Window, cx: &mut App| {
+                                        cx.write_to_clipboard(ClipboardItem::new_string(
+                                            all_text.clone(),
+                                        ));
+                                    }
+                                })
+                                .child(Icon::new(IconName::Copy).size_3p5()),
+                        ),
+                )
+                .child(
+                    div()
+                        .id(("warnings", ix))
+                        .rounded_md()
+                        .border_1()
+                        .border_color(border)
+                        .cursor_pointer()
+                        .on_click({
+                            let all_text = all_text.clone();
+                            move |_: &gpui::ClickEvent, _: &mut Window, cx: &mut App| {
+                                cx.write_to_clipboard(ClipboardItem::new_string(all_text.clone()));
+                            }
+                        })
+                        .tooltip(move |window, cx| {
+                            Tooltip::new(COPY_TIP.to_owned()).build(window, cx)
+                        })
+                        .child(
+                            div()
+                                .max_h(px(140.))
+                                .overflow_y_scrollbar()
+                                .id(("warnings-scroll", ix))
+                                .p_2()
+                                .children(h.last_warnings.iter().map(|w| {
+                                    let error = is_error(w);
+                                    div()
+                                        .text_xs()
+                                        .font_family("monospace")
+                                        .text_color(if error { danger } else { warn })
+                                        .when(error, |d| d.font_semibold())
+                                        .child(warning_text(w))
+                                })),
+                        ),
+                )
+                .into_any_element()
+        };
         v_flex()
             .gap_3()
             .p_4()
@@ -688,7 +752,6 @@ impl HarnessesPage {
             .collect();
         v_flex()
             .gap_3()
-            .p_4()
             .child(header)
             .when(cards.is_empty(), |el| {
                 el.child(ui::muted_text(
@@ -704,12 +767,13 @@ impl HarnessesPage {
 
 impl Render for HarnessesPage {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let body = match &self.state {
-            Loadable::Loading => ui::status_message("Loading…", cx),
-            Loadable::Failed(e) => ui::status_message(format!("Could not load: {e}"), cx),
+        match &self.state {
+            Loadable::Loading => ui::muted_text("Loading…", cx).into_any_element(),
+            Loadable::Failed(e) => {
+                ui::muted_text(format!("Could not load: {e}"), cx).into_any_element()
+            }
             Loadable::Ready(d) => self.render_ready(d, cx),
-        };
-        ui::page_scroll("harnesses-scroll", body)
+        }
     }
 }
 
@@ -800,7 +864,7 @@ mod tests {
 
     #[test]
     fn default_roots_cover_builtin_adapters() {
-        let d = default_roots();
+        let d = default_roots(None);
         for id in [
             HarnessId::CLAUDE_CODE,
             HarnessId::CODEX,

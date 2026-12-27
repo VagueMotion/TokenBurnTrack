@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
-use gpui::{AsyncApp, Context, Entity, Subscription, Task, WeakEntity};
+use gpui::{AsyncApp, Context, Entity, EventEmitter, Subscription, Task, WeakEntity};
 use jiff::{SignedDuration, Timestamp};
 use notify::event::{EventKind, ModifyKind};
 use notify::{RecommendedWatcher, RecursiveMode, Watcher};
@@ -18,6 +18,7 @@ pub use tbt_collector::RunTrigger;
 
 use crate::app_state::{AppState, AppStateEvent, HarnessOption, LastSync};
 use crate::data::DataSource;
+use crate::server_sync::load_config;
 
 pub const WATCH_ENV: &str = "TBT_WATCH";
 pub const STATUS_REFRESH: Duration = Duration::from_secs(30);
@@ -80,6 +81,7 @@ pub struct SyncCore {
     collector: Mutex<Arc<Collector>>,
     reload: Option<ConfigLoader>,
     running: AtomicBool,
+    write_gate: Arc<Mutex<()>>,
 }
 
 impl SyncCore {
@@ -88,7 +90,13 @@ impl SyncCore {
             collector: Mutex::new(collector),
             reload: None,
             running: AtomicBool::new(false),
+            write_gate: Arc::default(),
         }
+    }
+
+    pub fn with_write_gate(mut self, gate: Arc<Mutex<()>>) -> SyncCore {
+        self.write_gate = gate;
+        self
     }
 
     pub fn reloading_config(
@@ -125,6 +133,7 @@ impl SyncCore {
         if self.running.swap(true, Ordering::AcqRel) {
             return SyncResult::Skipped;
         }
+        let _gate = self.write_gate.lock().unwrap_or_else(|e| e.into_inner());
         let outcome = catch_unwind(AssertUnwindSafe(|| {
             self.current_collector().ingest_run(trigger)
         }));
@@ -320,8 +329,13 @@ type Refreshed = (
     tbt_store::Result<Vec<IngestRunSummary>>,
 );
 
+pub struct Collected;
+
+impl EventEmitter<Collected> for CollectorBridge {}
+
 pub struct CollectorBridge {
     core: Option<Arc<SyncCore>>,
+    write_gate: Arc<Mutex<()>>,
     app_state: Entity<AppState>,
     data: Arc<dyn DataSource>,
     watch: Option<Watch>,
@@ -337,15 +351,17 @@ impl CollectorBridge {
         source: SyncSource,
         app_state: Entity<AppState>,
         data: Arc<dyn DataSource>,
+        config_path: Option<PathBuf>,
         cx: &mut Context<Self>,
     ) -> CollectorBridge {
+        let write_gate: Arc<Mutex<()>> = Arc::default();
         let (core, unavailable) = match source {
-            SyncSource::Collector(c) => (
-                Some(Arc::new(
-                    SyncCore::new(c).reloading_config(CollectorConfig::load_default),
-                )),
-                None,
-            ),
+            SyncSource::Collector(c) => {
+                let core = SyncCore::new(c)
+                    .with_write_gate(write_gate.clone())
+                    .reloading_config(move || load_config(config_path.as_deref()));
+                (Some(Arc::new(core)), None)
+            }
             SyncSource::Unavailable(msg) => (None, Some(msg)),
             SyncSource::Mock => (None, None),
         };
@@ -367,6 +383,7 @@ impl CollectorBridge {
         });
         let mut bridge = CollectorBridge {
             core,
+            write_gate,
             app_state,
             data,
             watch,
@@ -385,6 +402,10 @@ impl CollectorBridge {
             bridge._tasks.push(Self::spawn_watch_poll(cx));
         }
         bridge
+    }
+
+    pub fn write_gate(&self) -> Arc<Mutex<()>> {
+        self.write_gate.clone()
     }
 
     pub fn sync_now(&mut self, cx: &mut Context<Self>) {
@@ -469,9 +490,13 @@ impl CollectorBridge {
             cx.notify();
         });
         match result {
-            SyncResult::Finished(_) => self.daemon_task = None,
+            SyncResult::Finished(_) => {
+                self.daemon_task = None;
+                cx.emit(Collected);
+            }
             SyncResult::Busy => self.wait_for_daemon(cx),
-            SyncResult::Failed(_) | SyncResult::Skipped => {}
+            SyncResult::Failed(_) => cx.emit(Collected),
+            SyncResult::Skipped => {}
         }
     }
 
@@ -498,6 +523,7 @@ impl CollectorBridge {
                     cx.emit(AppStateEvent::DataChanged);
                     cx.notify();
                 });
+                cx.emit(Collected);
             })
             .ok();
         }));

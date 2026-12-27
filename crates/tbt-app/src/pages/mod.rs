@@ -15,17 +15,15 @@ pub enum Page {
     Sessions,
     Models,
     Projects,
-    Harnesses,
     Settings,
 }
 
 impl Page {
-    pub const ALL: [Page; 6] = [
+    pub const ALL: [Page; 5] = [
         Page::Dashboard,
         Page::Models,
         Page::Projects,
         Page::Sessions,
-        Page::Harnesses,
         Page::Settings,
     ];
 
@@ -35,7 +33,6 @@ impl Page {
             Page::Sessions => "Sessions",
             Page::Models => "Models",
             Page::Projects => "Projects",
-            Page::Harnesses => "Harnesses",
             Page::Settings => "Settings",
         }
     }
@@ -46,7 +43,6 @@ impl Page {
             Page::Sessions => IconName::SquareTerminal,
             Page::Models => IconName::Bot,
             Page::Projects => IconName::Folder,
-            Page::Harnesses => IconName::Cpu,
             Page::Settings => IconName::Settings,
         }
     }

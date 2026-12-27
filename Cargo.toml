@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/*"]
 
 [workspace.package]
-version = "0.2.2"
+version = "1.3.1"
 edition = "2024"
 rust-version = "1.100"
 license = "GPL-3.0-or-later"
@@ -14,6 +14,7 @@ tbt-adapters = { path = "crates/tbt-adapters" }
 tbt-pricing = { path = "crates/tbt-pricing" }
 tbt-store = { path = "crates/tbt-store" }
 tbt-collector = { path = "crates/tbt-collector" }
+tbt-sync = { path = "crates/tbt-sync" }
 
 gpui = { package = "gpui-pre", version = "=0.3.14" }
 gpui-platform = { package = "gpui-pre-platform", version = "=0.3.14", features = ["wayland"] }
@@ -25,13 +26,19 @@ ruzstd = "0.9"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["raw_value"] }
 toml = "1.2"
-ureq = "3.5"
+ureq = "3.6"
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "logging", "std", "tls12"] }
+webpki-roots = "1"
+flate2 = "1.1"
+sha2 = "0.11"
 rust_decimal = { version = "1.43", features = ["serde-str"] }
 jiff = { version = "1", features = ["serde"] }
 directories = "6"
 ashpd = { version = "0.13", default-features = false, features = ["async-io"] }
 async-io = "2"
 futures-lite = "2"
+futures-channel = "0.3"
+ksni = { version = "0.3", default-features = false, features = ["async-io"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 tracing-appender = "0.2"
@@ -47,6 +54,7 @@ crossbeam-channel = "0.5"
 insta = { version = "1.49", features = ["json", "yaml", "redactions"] }
 proptest = "1.12"
 tempfile = "3.27"
+rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs"] }
 
 [profile.dev.package."*"]
 opt-level = 1
