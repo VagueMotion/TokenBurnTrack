@@ -182,6 +182,8 @@ the server's web page. Lowering `privacy` does not remove what was already sent 
   - When a session is [repaired](#updating), usage of it that only a PC no longer in use had
     read is lost.
   - A session with more than 16 MiB of usage data is skipped.
+  - In rare cases a turn that a forked Grok Build session shares with its original is missing on
+    another PC. A full sync on that PC brings it back.
 - **Message previews:** after you raised `privacy` from `metadata_only` to
   `truncated_preview`, messages that were already synchronized stay without a preview on the
   other PCs.
