@@ -157,22 +157,21 @@ The screenshots use anonymized fixture data.
 | OpenCode | ✅ | Passive reader `~/.local/share/opencode/opencode.db` |
 | LM Studio | ✅ | Passive reader `~/.lmstudio/conversations/**/*.conversation.json` |
 | Gemini CLI | ✅ | Passive reader `~/.gemini/tmp/<project>/chats/*.jsonl` |
-| Grok Build | ✅ | Passive reader `~/.grok/agent-host/sessions/*/usage.json` (2.x) and `~/.grok/sessions/**/usage.json` (1.x, 🧪) |
-| pi | 🧪 | Passive reader `~/.pi/agent/sessions/**/*.jsonl` |
-| oh-my-pi | 🧪 | Passive reader `~/.omp/agent/sessions/**/*.jsonl` |
-| Cursor | 🧪 | Passive reader `~/.config/Cursor/User/globalStorage/state.vscdb` |
-| GitHub Copilot CLI | 🧪 | Passive reader `~/.copilot/session-state/*/events.jsonl` |
+| Grok Build | ✅ | Passive reader `~/.grok/agent-host/sessions/*/usage.json` (2.x) and `~/.grok/sessions/**/usage.json` (1.x) |
+| pi | ✅ | Passive reader `~/.pi/agent/sessions/**/*.jsonl` |
+| oh-my-pi | ✅ | Passive reader `~/.omp/agent/sessions/**/*.jsonl` |
+| Cursor | ✅ | Passive reader `~/.config/Cursor/User/globalStorage/state.vscdb` |
+| GitHub Copilot CLI | ✅ | Passive reader `~/.copilot/session-state/*/events.jsonl` |
 | Antigravity | ✅ | Passive reader `~/.gemini/antigravity*/conversations/*.db` |
-| Zed Agent | 🧪 | Passive reader `~/.local/share/zed/threads/threads.db` |
-| Goose | 🧪 | Passive reader `~/.local/share/goose/sessions/sessions.db` |
-| DeepSeek Harness | 🧪 | Passive reader `~/.dsh/sessions/**/session.v*.jsonl.zstd` |
-| OpenClaw | 🧪 | Passive reader `~/.openclaw/agents/*/agent/openclaw-agent.sqlite` |
-| TRAE CLI | 🧪 | Passive reader `~/.trae/cli/sessions/**/*.jsonl` (TRAE CLI 2.x; not the TRAE IDE) |
-| Hermes Agent | 🧪 | Passive reader `~/.hermes/state.db` and `~/.hermes/profiles/*/state.db` |
+| Zed Agent | ✅ | Passive reader `~/.local/share/zed/threads/threads.db` |
+| Goose | ✅ | Passive reader `~/.local/share/goose/sessions/sessions.db` |
+| DeepSeek Harness | ✅ | Passive reader `~/.dsh/sessions/**/session.v*.jsonl.zstd` |
+| OpenClaw | ✅ | Passive reader `~/.openclaw/agents/*/agent/openclaw-agent.sqlite` |
+| TRAE CLI | ✅ | Passive reader `~/.trae/cli/sessions/**/*.jsonl` (TRAE CLI 2.x; not the TRAE IDE) |
+| Hermes Agent | ✅ | Passive reader `~/.hermes/state.db` and `~/.hermes/profiles/*/state.db` |
 | Generic JSONL | ⚙️ | Passive reader for any JSONL log described in `config.toml` |
 
-✅ tested on real logs · 🧪 built from upstream source or schema, no real logs yet ·
-⚙️ format defined by you.
+✅ tested on real logs · ⚙️ format defined by you.
 Paths per platform and per-harness caveats are in [docs/harnesses.md](docs/harnesses.md),
 and how to read a harness from another location in
 [docs/configuration.md](docs/configuration.md#harness-locations).

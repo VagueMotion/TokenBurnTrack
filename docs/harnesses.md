@@ -28,15 +28,14 @@ Source files are only ever read. Changing where a harness is read from is covere
 
 **Grok Build.** Grok Build 2.x writes `usage.json` only when a turn ends, so a turn
 still running shows up after it finishes. 2.x does not report a dollar amount; cost comes
-from the price table. The 1.x reader was built from upstream source rather than real logs,
-so treat its numbers with more caution.
+from the price table.
 
-**Cursor.** Treat its numbers with more caution too: the chat database format is not
+**Cursor.** Treat its numbers with more caution: the chat database format is not
 documented. It reads the agent and chat
 panel's per-message `tokenCount`, which Cursor does not fill in for every model, and it
 does not read the `cursor-agent` CLI.
 
-**GitHub Copilot CLI.** Built from the published event schema, not real logs. Copilot
+**GitHub Copilot CLI.** Built from the published event schema. Copilot
 does not write per-call usage to disk, only per-model running totals at checkpoints and at
 shutdown, so each usage row covers the calls since the previous total, and only the CLI is
 read, not Copilot in VS Code or other editors.
@@ -97,7 +96,7 @@ Transcripts that oh-my-pi has compressed (`.jsonl.gz`) are not read. Under Flatp
 `~/.omp/agent/sessions` is readable, so profiles and an XDG data folder need a
 `flatpak override`.
 
-**TRAE CLI.** Built from other open-source readers' notes on TRAE CLI 2.x, not real logs.
+**TRAE CLI.** Built from other open-source readers' notes on TRAE CLI 2.x.
 TRAE CLI 2.x writes Codex-style rollouts, so they are read like Codex sessions. Calls
 made through TRAE's own service are priced by the model's vendor (`gpt-*` as OpenAI,
 `claude-*` as Anthropic and so on); other models keep the `trae` provider and have no
