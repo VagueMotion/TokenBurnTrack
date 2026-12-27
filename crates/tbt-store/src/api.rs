@@ -143,6 +143,26 @@ impl Store {
         admin::update_price(&self.conn, price)
     }
 
+    pub fn replace_prices(
+        &mut self,
+        close: &[(PriceId, Timestamp)],
+        open: &[ModelPrice],
+    ) -> Result<Vec<PriceId>> {
+        self.writable()?;
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        for (id, effective_to) in close {
+            admin::close_price(&tx, *id, *effective_to)?;
+        }
+        let opened = open
+            .iter()
+            .map(|p| admin::insert_price(&tx, p))
+            .collect::<Result<Vec<_>>>()?;
+        tx.commit()?;
+        Ok(opened)
+    }
+
     pub fn seed_prices_if_empty(&mut self, prices: &[ModelPrice]) -> Result<usize> {
         self.writable()?;
         let tx = self

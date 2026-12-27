@@ -277,21 +277,20 @@ fn import_where(
             .any(|p| p.id == Some(*id) && wanted(p)),
         PriceChange::Open(p) => wanted(p),
     });
-    let mut out = ImportOutcome::default();
-    let mut touched = Vec::new();
+    let (mut close, mut open) = (Vec::new(), Vec::new());
     for change in selected {
         match change {
-            PriceChange::Close { id, effective_to } => {
-                store.close_price(*id, *effective_to)?;
-                touched.push(*id);
-                out.closed += 1;
-            }
-            PriceChange::Open(p) => {
-                touched.push(store.insert_price(p)?);
-                out.opened += 1;
-            }
+            PriceChange::Close { id, effective_to } => close.push((*id, *effective_to)),
+            PriceChange::Open(p) => open.push((**p).clone()),
         }
     }
+    let opened = store.replace_prices(&close, &open)?;
+    let mut out = ImportOutcome {
+        closed: close.len(),
+        opened: opened.len(),
+        ..ImportOutcome::default()
+    };
+    let touched = close.iter().map(|(id, _)| *id).chain(opened);
     for id in touched {
         out.recompute.add(recompute_for_price(store, id)?);
     }

@@ -515,6 +515,47 @@ fn a_failing_model_check_does_not_hide_the_daily_error(cx: &mut TestAppContext) 
 }
 
 #[gpui::test]
+fn a_failing_model_check_shows_its_error(cx: &mut TestAppContext) {
+    let pc = Pc::new();
+    pc.insert(price("gpt-bad", PriceSource::User, ago(5), "-1"));
+    pc.toggles(false, true);
+    let updates = pc.start(cx);
+    wait(cx, 2);
+    assert_eq!(pc.fetches(), 0);
+    assert!(error(&updates, cx).unwrap().contains("negative rate"));
+}
+
+#[gpui::test]
+fn a_missing_database_is_not_an_error(cx: &mut TestAppContext) {
+    let pc = Pc::new();
+    std::fs::remove_file(pc.db()).unwrap();
+    pc.toggles(false, true);
+    let updates = pc.start(cx);
+    wait(cx, 2);
+    assert_eq!((pc.fetches(), error(&updates, cx)), (0, None));
+    assert!(!pc.db().exists());
+}
+
+#[test]
+fn replacing_prices_is_all_or_nothing() {
+    let pc = Pc::new();
+    let old = pc.insert(price("gpt-old", PriceSource::Imported, ago(5), "1"));
+    let new = [price("gpt-old", PriceSource::Imported, ago(1), "2")];
+    let mut store = Store::open(&pc.db()).unwrap();
+    let unknown = PriceId(old.0 + 1000);
+    assert!(
+        store
+            .replace_prices(&[(old, ago(1)), (unknown, ago(1))], &new)
+            .is_err()
+    );
+    let rows = pc.rows("gpt-old");
+    assert_eq!((rows.len(), rows[0].effective_to), (1, None));
+
+    store.replace_prices(&[(old, ago(1))], &new).unwrap();
+    assert_eq!(pc.rows("gpt-old").len(), 2);
+}
+
+#[gpui::test]
 fn a_model_that_appears_during_the_download_is_imported(cx: &mut TestAppContext) {
     let pc = Pc::new();
     pc.toggles(false, true);

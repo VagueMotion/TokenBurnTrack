@@ -215,11 +215,22 @@ impl PriceUpdates {
         self._job = cx.spawn(async move |this, cx| {
             let unpriced = cx
                 .background_executor()
-                .spawn(async move { ops::load_unpriced(&Store::open_read_only(&db)?) })
+                .spawn(async move {
+                    if !db.exists() {
+                        return Ok(ops::Unpriced::default());
+                    }
+                    ops::load_unpriced(&Store::open_read_only(&db)?)
+                })
                 .await;
             this.update(cx, |s, cx| {
                 s.running = false;
-                let unpriced = unpriced.unwrap_or_default();
+                let unpriced = match unpriced {
+                    Ok(unpriced) => unpriced,
+                    Err(_) if s.state.full_pull_due(&config, Timestamp::now()) => {
+                        ops::Unpriced::default()
+                    }
+                    Err(e) => return s.fail(&e, cx),
+                };
                 if unpriced.has_stored_price() {
                     s.start_apply(None, config, cx);
                 } else {
