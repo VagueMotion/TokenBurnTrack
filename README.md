@@ -29,6 +29,7 @@
   <a href="#-screenshots">Screenshots</a> ·
   <a href="#-supported-harnesses">Harnesses</a> ·
   <a href="#-privacy">Privacy</a> ·
+  <a href="#-sync-between-pcs">Sync</a> ·
   <a href="docs/configuration.md">Configuration</a>
 </p>
 
@@ -103,9 +104,10 @@ install -Dm755 target/release/tbt-daemon ~/.local/bin/tbt-daemon
 ~/.local/bin/tbt-daemon install --app ~/.local/bin/tbt-app
 ```
 
-System dependencies, what `install` writes, the daemon options, tests and release
-builds are in [docs/install.md](docs/install.md). Settings are in
-[docs/configuration.md](docs/configuration.md).
+System dependencies, what `install` writes and the daemon options are in
+[docs/install.md](docs/install.md), settings in
+[docs/configuration.md](docs/configuration.md), and tests and release builds in
+[docs/development.md](docs/development.md).
 
 ## 🧭 How it works
 
@@ -138,7 +140,7 @@ builds are in [docs/install.md](docs/install.md). Settings are in
   or a Windows scheduled task, and shares a lock with the app so only one ingests at a
   time.
 - **Optional synchronization.** Combine the usage of several PCs through a
-  [server you run yourself](docs/configuration.md#synchronization-with-your-own-server).
+  [server you run yourself](#-sync-between-pcs).
 
 ## 🖼️ Screenshots
 
@@ -176,6 +178,17 @@ Paths per platform and per-harness caveats are in [docs/harnesses.md](docs/harne
 and how to read a harness from another location in
 [docs/configuration.md](docs/configuration.md#harness-locations).
 
+## 🔄 Sync between PCs
+
+[TokenBurnTrack Server](https://github.com/VagueMotion/TokenBurnTrack-server) is an optional,
+self-hosted server that passes usage data between your PCs, so each one shows the total. It
+runs as one small Docker container and stores everything in a single SQLite file.
+
+1. Run the server and create your login on its web page.
+2. On each PC, connect to it in *Settings → Synchronization*.
+
+The setup, updates and known limits are in [docs/sync.md](docs/sync.md).
+
 ## 🔒 Privacy
 
 Everything stays on your machine unless you connect a sync server. The data directory
@@ -190,6 +203,7 @@ Everything stays on your machine unless you connect a sync server. The data dire
   directory;
 - `sync_account.json` and `sync.lock`: only if you use a sync server, its address and your
   login (a token, never the password), and a lock so only one synchronization runs;
+- `window_state.json` and `ui_state.json`: the remembered window and view;
 - `logs/`: daily-rotated daemon logs (30 days kept).
 
 Message content depends on the `privacy` setting:

@@ -2,7 +2,7 @@
 
 Thanks for your interest. Please read this before opening a pull request. PRs that ignore it may be closed without review.
 
-To build from source, set up the daemon and run the checks, see [docs/install.md](docs/install.md).
+To build from source and set up the daemon, see [docs/install.md](docs/install.md). For the checks and test fixtures, see [docs/development.md](docs/development.md).
 
 ## Branches
 
