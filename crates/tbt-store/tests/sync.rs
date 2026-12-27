@@ -95,6 +95,25 @@ fn push_all(store: &mut Store) -> (Vec<OutgoingSession>, Vec<String>, Vec<String
     )
 }
 
+fn usage_after(store: &Store, after: i64) -> Vec<(String, Vec<String>)> {
+    let pending = store.usage_to_push(after, i64::MAX).unwrap();
+    let usage = store.load_usage(&pending).unwrap();
+    assert_eq!(
+        pending.iter().map(|p| p.events).collect::<Vec<_>>(),
+        usage
+            .iter()
+            .map(|u| u.events.len() as u64)
+            .collect::<Vec<_>>()
+    );
+    usage
+        .into_iter()
+        .map(|u| {
+            let keys = u.events.into_iter().map(|e| e.dedup_key).collect();
+            (u.session_ext_id, keys)
+        })
+        .collect()
+}
+
 fn session_col(conn: &Connection, ext_id: &str, column: &str) -> Option<String> {
     conn.query_row(
         &format!("SELECT CAST({column} AS TEXT) FROM session WHERE ext_id = ?1"),
@@ -476,14 +495,13 @@ fn claim_copied(harness: &HarnessId, with_session: bool) {
 
     let raw = db.raw();
     let state = db.store.sync_state().unwrap();
-    let pushed: Vec<String> = db
-        .store
-        .events_to_push(state.pushed_event, i64::MAX, 10)
-        .unwrap()
-        .into_iter()
-        .map(|(_, e)| e.dedup_key)
-        .collect();
-    assert_eq!(pushed, ["a:1", "s:1", "s:9"]);
+    assert_eq!(
+        usage_after(&db.store, state.pushed_event),
+        [
+            ("s".into(), vec!["s:1".into(), "s:9".into()]),
+            ("a".into(), vec!["a:1".into()]),
+        ]
+    );
     let sent = db
         .store
         .messages_to_push(state.pushed_message, i64::MAX, 10)
@@ -511,6 +529,11 @@ fn claim_copied(harness: &HarnessId, with_session: bool) {
             0
         );
         assert_eq!(
+            tx.replace_usage(harness, "s", &[p10(ev(harness, "s:3", "s", T12))])
+                .unwrap(),
+            0
+        );
+        assert_eq!(
             tx.insert_messages(harness, &[msg("m2", "s", None)])
                 .unwrap(),
             0
@@ -518,6 +541,94 @@ fn claim_copied(harness: &HarnessId, with_session: bool) {
     });
     assert_eq!(count(&raw, "usage_event"), 5);
     assert_eq!(count(&raw, "message"), 2);
+}
+
+#[test]
+fn copied_sessions_are_pushed_whole_and_not_as_events() {
+    for harness in COPYABLE_HARNESSES {
+        let mut db = Db::new();
+        let own = |key: &str, session: &str| p10(ev(&harness, key, session, T10));
+        read(
+            &mut db.store,
+            &harness,
+            None,
+            &[own("a1", "a"), own("b1", "b")],
+            &[],
+        );
+        db.ingest("/cc", &[p10(ev(&CC, "k", "c", T10))]);
+        pull(&mut db.store, 1, |tx| {
+            tx.insert_events(&[own("p1", "pulled")]).unwrap();
+        });
+        assert_eq!(
+            usage_after(&db.store, 0),
+            [
+                ("a".into(), vec!["a1".into()]),
+                ("b".into(), vec!["b1".into()]),
+            ]
+        );
+        let (_, events, _) = push_all(&mut db.store);
+        assert_eq!(events, ["k"]);
+
+        let mark = db.store.sync_state().unwrap().pushed_event;
+        assert!(usage_after(&db.store, mark).is_empty());
+        read(&mut db.store, &harness, None, &[own("a2", "a")], &[]);
+        assert_eq!(
+            usage_after(&db.store, mark),
+            [("a".into(), vec!["a1".into(), "a2".into()])]
+        );
+        assert!(db.store.usage_to_push(mark, mark).unwrap().is_empty());
+    }
+}
+
+#[test]
+fn a_pulled_usage_record_replaces_the_pulled_events() {
+    for harness in COPYABLE_HARNESSES {
+        let mut db = Db::new();
+        let at = |key: &str, session: &str, at: &str| p10(ev(&harness, key, session, at));
+        pull(&mut db.store, 1, |tx| {
+            let mut old = [
+                at("s:1", "s", T10),
+                at("s:2", "s", T11),
+                at("o:1", "o", T11),
+            ];
+            old[1].event.model = "claude-opus-4-5".into();
+            assert_eq!(tx.insert_events(&old).unwrap(), 3);
+            tx.insert_messages(&harness, &[msg("m", "s", Some("s:2"))])
+                .unwrap();
+        });
+        let highest = db.store.sync_bounds().unwrap().event;
+        pull(&mut db.store, 2, |tx| {
+            let new = [at("s:1", "s", T10), at("s:3", "s", T12)];
+            assert_eq!(tx.replace_usage(&harness, "s", &new).unwrap(), 2);
+        });
+        let raw = db.raw();
+        let keys: Vec<String> = raw
+            .prepare("SELECT dedup_key FROM usage_event ORDER BY dedup_key")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert_eq!(keys, ["o:1", "s:1", "s:3"]);
+        assert_eq!(count(&raw, "message"), 1);
+        assert_eq!(session_col(&raw, "s", "events").as_deref(), Some("2"));
+        let lowest: i64 = raw
+            .query_row(
+                "SELECT MIN(id) FROM usage_event WHERE dedup_key LIKE 's:%'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert!(lowest > highest);
+        assert!(usage_after(&db.store, 0).is_empty());
+        assert_rollups_match_rebuild(&mut db);
+
+        pull(&mut db.store, 3, |tx| {
+            let new = [at("n:1", "new", T10)];
+            assert_eq!(tx.replace_usage(&harness, "new", &new).unwrap(), 1);
+        });
+        assert_rollups_match_rebuild(&mut db);
+    }
 }
 
 #[test]
@@ -591,6 +702,7 @@ fn pulled_projects_are_never_resolved_on_disk() {
 #[derive(Debug, Clone)]
 struct Step {
     pulled: bool,
+    replace: bool,
     with_session: bool,
     events: Vec<(u8, u8, u8, u8)>,
 }
@@ -600,10 +712,12 @@ fn steps() -> impl Strategy<Value = Vec<Step>> {
     let step = (
         any::<bool>(),
         any::<bool>(),
+        any::<bool>(),
         prop::collection::vec(event, 1..8),
     )
-        .prop_map(|(pulled, with_session, events)| Step {
+        .prop_map(|(pulled, replace, with_session, events)| Step {
             pulled,
+            replace,
             with_session,
             events,
         });
@@ -616,7 +730,7 @@ proptest! {
     #[test]
     fn mixed_inserts_keep_rollups_and_push_every_local_event(steps in steps()) {
         let mut db = Db::new();
-        let mut pushed = std::collections::BTreeSet::new();
+        let mut pushed_usage = std::collections::BTreeSet::new();
         for (i, step) in steps.iter().enumerate() {
             for harness in [CC, ZED] {
                 let events: Vec<PricedEvent> = step
@@ -637,7 +751,20 @@ proptest! {
                 let session = meta(&harness, &events[0].event.session_ext_id, None, T10);
                 if step.pulled {
                     pull(&mut db.store, i as i64, |tx| {
-                        tx.insert_events(&events).unwrap();
+                        if step.replace {
+                            for s in ["s0", "s1", "s2"] {
+                                let of_session: Vec<_> = events
+                                    .iter()
+                                    .filter(|e| e.event.session_ext_id == s)
+                                    .cloned()
+                                    .collect();
+                                if !of_session.is_empty() {
+                                    tx.replace_usage(&harness, s, &of_session).unwrap();
+                                }
+                            }
+                        } else {
+                            tx.insert_events(&events).unwrap();
+                        }
                         tx.insert_messages(&harness, &messages).unwrap();
                         if step.with_session {
                             tx.upsert_session(&session).unwrap();
@@ -650,8 +777,8 @@ proptest! {
             if i % 3 == 0 {
                 let state = db.store.sync_state().unwrap();
                 let bounds = db.store.sync_bounds().unwrap();
-                for (id, _) in db.store.events_to_push(state.pushed_event, bounds.event, 1000).unwrap() {
-                    pushed.insert(id.0);
+                for (_, keys) in usage_after(&db.store, state.pushed_event) {
+                    pushed_usage.extend(keys);
                 }
                 db.store.mark_events_pushed(bounds.event).unwrap();
             }
@@ -667,9 +794,18 @@ proptest! {
             .unwrap();
         prop_assert_eq!(mixed, 0);
         let mark = db.store.sync_state().unwrap().pushed_event;
-        for (id, e) in db.store.events_to_push(0, mark, 1000).unwrap() {
-            let claimed_later = e.harness == CC;
-            prop_assert!(claimed_later || pushed.contains(&id.0));
+        let covered: Vec<String> = raw
+            .prepare(
+                "SELECT dedup_key FROM usage_event
+                 WHERE harness_id = 'zed' AND source_file_id IS NOT NULL AND id <= ?1",
+            )
+            .unwrap()
+            .query_map([mark], |r| r.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        for key in covered {
+            prop_assert!(pushed_usage.contains(&key));
         }
         assert_rollups_match_rebuild(&mut db);
     }

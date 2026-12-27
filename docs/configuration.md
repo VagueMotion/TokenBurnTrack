@@ -147,6 +147,17 @@ under [Known limits](#known-limits). Run it:
   were not stored while it was `off`;
 - if records were skipped, best after updating the app and the server.
 
+### Updating
+
+Update the server first, then the app on every PC. An updated app does not synchronize with a
+server that is too old: it shows an error and changes nothing. A PC with an older app keeps
+synchronizing, but gets no new Zed, Hermes Agent and Grok Build usage until it is updated.
+
+Older versions could count Zed, Hermes Agent and Grok Build usage twice. This is repaired
+session by session: once a PC that read the session has the new version and has synchronized,
+the other updated PCs correct it at their next synchronization. Sessions that no updated PC has
+read stay as they are.
+
 ### Login and disconnecting
 
 The login is stored in `sync_account.json` in the data directory. It holds the server
@@ -163,11 +174,14 @@ the server's web page. Lowering `privacy` does not remove what was already sent 
   count as the same one, and each would miss Goose usage of the other.
 - **Goose:** if you delete `tbt.sqlite` and synchronize again, Goose usage that this PC sent
   before is counted twice, because it looks like the usage of another PC.
-- **Zed and Hermes Agent:** if you delete `tbt.sqlite` and a session was used since the last
-  synchronization, the other PCs count the earlier usage of that session twice.
-- **Zed, Hermes Agent and Grok Build:** if you copied their data folder from one PC to
-  another and continued the same session on both, each of the two PCs shows only its own
-  usage of that session, and a third PC can count some of it twice.
+- **Zed, Hermes Agent and Grok Build:** usage of a session is never added up across PCs.
+  - If you copied their data folder to another PC and continued the same session on both, each
+    of the two PCs shows its own usage of that session, and other PCs show only the larger one.
+  - If you delete `tbt.sqlite`, usage that is read again can get the time of that reading, also
+    on the other PCs.
+  - When a session is [repaired](#updating), usage of it that only a PC no longer in use had
+    read is lost.
+  - A session with more than 16 MiB of usage data is skipped.
 - **Message previews:** after you raised `privacy` from `metadata_only` to
   `truncated_preview`, messages that were already synchronized stay without a preview on the
   other PCs.

@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::client::{Client, PROTOCOL, normalize_url};
+use crate::client::{Client, normalize_url};
 use crate::error::SyncError;
 
 const ACCOUNT_FILE: &str = "sync_account.json";
@@ -105,14 +105,7 @@ pub fn connect(
         return Err(SyncError::InvalidDevice);
     }
     let client = Client::new(&url, "");
-    let info = client.info().map_err(|e| match e {
-        SyncError::BadRequest { .. } => SyncError::UnexpectedAnswer,
-        e => e,
-    })?;
-    if info.protocol != PROTOCOL {
-        return Err(SyncError::WrongProtocol(info.protocol));
-    }
-    if info.setup_required {
+    if client.compatible_info()?.setup_required {
         return Err(SyncError::SetupRequired);
     }
     let username = username.trim();

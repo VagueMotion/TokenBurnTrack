@@ -4,7 +4,7 @@ use tbt_core::{
     Decimal, EventId, HarnessId, MessageRecord, PrivacyLevel, RawValue, SessionUpsert, Timestamp,
     UsageEvent,
 };
-use tbt_store::{OutgoingMessage, OutgoingSession, Store, StoreError};
+use tbt_store::{OutgoingMessage, OutgoingSession, OutgoingUsage, Store, StoreError};
 
 const MAX_ID_BYTES: usize = 1024;
 const MAX_TOKENS: u64 = 10_000_000_000;
@@ -42,6 +42,20 @@ impl Sender {
         id.map(|id| self.id(harness, id)).filter(|id| valid_id(id))
     }
 
+    fn event(&self, e: &UsageEvent) -> Option<UsageEvent> {
+        let wire = UsageEvent {
+            dedup_key: self.event_key(&e.harness, &e.dedup_key),
+            session_ext_id: self.id(&e.harness, &e.session_ext_id),
+            raw: None,
+            ..e.clone()
+        };
+        let named = !e.dedup_key.is_empty() && !e.session_ext_id.is_empty();
+        let valid = [e.harness.as_str(), &wire.dedup_key, &wire.session_ext_id]
+            .into_iter()
+            .all(valid_id);
+        (named && valid).then_some(wire)
+    }
+
     fn sent_by_this_pc(&self, harness: &HarnessId, ids: &[&str]) -> bool {
         let prefix = self.prefix();
         *harness == HarnessId::GOOSE && ids.iter().any(|id| id.starts_with(&prefix))
@@ -71,6 +85,13 @@ pub(crate) struct WireMessage {
     harness: HarnessId,
     #[serde(flatten)]
     message: MessageRecord,
+}
+
+#[derive(Serialize, Deserialize)]
+pub(crate) struct WireUsage {
+    pub harness: HarnessId,
+    pub session_ext_id: String,
+    pub events: Vec<UsageEvent>,
 }
 
 pub(crate) trait Outgoing: Sized {
@@ -118,18 +139,7 @@ impl Outgoing for (EventId, UsageEvent) {
     type Wire = UsageEvent;
 
     fn wire(&self, sender: &Sender) -> Option<UsageEvent> {
-        let e = &self.1;
-        let wire = UsageEvent {
-            dedup_key: sender.event_key(&e.harness, &e.dedup_key),
-            session_ext_id: sender.id(&e.harness, &e.session_ext_id),
-            raw: None,
-            ..e.clone()
-        };
-        let named = !e.dedup_key.is_empty() && !e.session_ext_id.is_empty();
-        let valid = [e.harness.as_str(), &wire.dedup_key, &wire.session_ext_id]
-            .into_iter()
-            .all(valid_id);
-        (named && valid).then_some(wire)
+        sender.event(&self.1)
     }
 
     fn mark(store: &mut Store, sent: &[Self]) -> Result<(), StoreError> {
@@ -137,6 +147,27 @@ impl Outgoing for (EventId, UsageEvent) {
             Some((id, _)) => store.mark_events_pushed(id.0),
             None => Ok(()),
         }
+    }
+}
+
+impl Outgoing for OutgoingUsage {
+    const LIST: &'static str = "usage";
+    type Wire = WireUsage;
+
+    fn wire(&self, sender: &Sender) -> Option<WireUsage> {
+        Some(WireUsage {
+            harness: self.harness.clone(),
+            session_ext_id: sender.id(&self.harness, &self.session_ext_id),
+            events: self
+                .events
+                .iter()
+                .map(|e| sender.event(e))
+                .collect::<Option<_>>()?,
+        })
+    }
+
+    fn mark(_: &mut Store, _: &[Self]) -> Result<(), StoreError> {
+        Ok(())
     }
 }
 
@@ -188,6 +219,7 @@ struct Record<'a> {
 pub(crate) struct Incoming {
     pub sessions: Vec<SessionUpsert>,
     pub events: Vec<UsageEvent>,
+    pub usage: Vec<WireUsage>,
     pub messages: Vec<(HarnessId, Vec<MessageRecord>)>,
     pub skipped: u64,
 }
@@ -212,6 +244,7 @@ impl Incoming {
         match kind.as_str() {
             "session" => self.add_session(serde_json::from_str(data.get()).ok()?, sender),
             "event" => self.add_event(serde_json::from_str(data.get()).ok()?, sender),
+            "usage" => self.add_usage(serde_json::from_str(data.get()).ok()?, sender),
             "message" => self.add_message(serde_json::from_str(data.get()).ok()?, sender),
             _ => None,
         }
@@ -234,17 +267,28 @@ impl Incoming {
     }
 
     fn add_event(&mut self, mut e: UsageEvent, sender: &Sender) -> Option<()> {
-        let ids = [e.harness.as_str(), &e.dedup_key, &e.session_ext_id];
-        if !ids.into_iter().all(valid_id)
-            || !valid_time(e.ts)
-            || !valid_tokens(&e)
-            || !e.reported_cost.is_none_or(valid_cost)
-        {
+        if !valid_event(&e) {
             return None;
         }
         if !sender.sent_by_this_pc(&e.harness, &[&e.dedup_key, &e.session_ext_id]) {
             e.raw = None;
             self.events.push(e);
+        }
+        Some(())
+    }
+
+    fn add_usage(&mut self, mut u: WireUsage, sender: &Sender) -> Option<()> {
+        let valid = |e: &UsageEvent| {
+            e.harness == u.harness && e.session_ext_id == u.session_ext_id && valid_event(e)
+        };
+        if u.events.is_empty() || !u.events.iter().all(valid) {
+            return None;
+        }
+        if !sender.sent_by_this_pc(&u.harness, &[&u.session_ext_id]) {
+            for e in &mut u.events {
+                e.raw = None;
+            }
+            self.usage.push(u);
         }
         Some(())
     }
@@ -268,6 +312,15 @@ impl Incoming {
         }
         Some(())
     }
+}
+
+fn valid_event(e: &UsageEvent) -> bool {
+    [e.harness.as_str(), &e.dedup_key, &e.session_ext_id]
+        .into_iter()
+        .all(valid_id)
+        && valid_time(e.ts)
+        && valid_tokens(e)
+        && e.reported_cost.is_none_or(valid_cost)
 }
 
 fn valid_time(ts: Timestamp) -> bool {

@@ -64,7 +64,7 @@ fn answer(stream: TcpStream, log: &Mutex<Vec<(String, String)>>) -> std::io::Res
     reader.read_exact(&mut body)?;
     let body = String::from_utf8_lossy(&body).into_owned();
     let (status, reply) = match path.split('?').next().unwrap_or_default() {
-        "/api/v1/info" => (200, r#"{"protocol":1,"setup_required":false}"#),
+        "/api/v1/info" => (200, r#"{"protocol":2,"setup_required":false}"#),
         "/api/v1/login" if !body.contains(&format!("\"{PASSWORD}\"")) => (
             401,
             r#"{"error":{"code":"bad_credentials","message":"no"}}"#,

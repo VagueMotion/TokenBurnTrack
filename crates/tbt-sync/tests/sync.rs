@@ -8,7 +8,7 @@ use std::time::Duration;
 use serde_json::{Value, json};
 use support::*;
 use tbt_core::{HarnessId, PrivacyLevel};
-use tbt_store::COPYABLE_HARNESSES;
+use tbt_store::{COPYABLE_HARNESSES, SyncState};
 use tbt_sync::{Account, Counts, SyncError, connect, disconnect, last_sync, sync};
 
 fn counts(sessions: u64, events: u64, messages: u64) -> Counts {
@@ -28,6 +28,53 @@ fn refuse_event(server: &Server, key: &'static str, reply: impl Fn() -> Reply + 
         let events = r.body["events"].as_array()?;
         events.iter().any(|e| e["dedup_key"] == key).then(&reply)
     });
+}
+
+fn session_tokens(pc: &Pc, session: &str) -> String {
+    pc.column(&format!(
+        "SELECT COALESCE(SUM(e.input_tokens), 0) FROM usage_event e
+         JOIN session s ON s.id = e.session_id WHERE s.ext_id = '{session}'"
+    ))
+    .remove(0)
+}
+
+fn hourly_tokens(pc: &Pc, session: &str) -> Vec<String> {
+    pc.column(&format!(
+        "SELECT substr(hour, 12, 2) || '=' || SUM(input_tokens) FROM hourly_usage
+         WHERE model = '{session}' GROUP BY hour ORDER BY hour"
+    ))
+}
+
+fn reread_after_deleting_the_database(a: &Pc, c: &Pc, harness: &HarnessId, s: &str) {
+    a.read(harness, &[], &[turn(harness, s, "10:00", 1000)], &[]);
+    a.sync_ok(METADATA);
+    c.sync_ok(METADATA);
+    assert_eq!(session_tokens(c, s), "1000");
+    a.delete_database();
+    a.read(harness, &[], &[turn(harness, s, "12:00", 1600)], &[]);
+    a.sync_ok(METADATA);
+    c.sync_ok(METADATA);
+    for pc in [a, c] {
+        assert_eq!(session_tokens(pc, s), "1600", "{harness:?}");
+        assert_eq!(hourly_tokens(pc, s), ["12=1600"]);
+    }
+}
+
+fn session_read_on_two_pcs(a: &Pc, b: &Pc, c: &Pc, harness: &HarnessId, s: &str, a_first: bool) {
+    a.read(harness, &[], &[turn(harness, s, "10:00", 1000)], &[]);
+    a.read(harness, &[], &[turn(harness, s, "11:00", 600)], &[]);
+    b.read(harness, &[], &[turn(harness, s, "12:00", 1600)], &[]);
+    for pc in if a_first { [a, b] } else { [b, a] } {
+        pc.sync_ok(METADATA);
+        c.sync_ok(METADATA);
+        assert_eq!(session_tokens(c, s), "1600", "{harness:?} {a_first}");
+    }
+    assert_eq!(hourly_tokens(c, s), ["10=1000", "11=600"]);
+    for pc in [a, b] {
+        pc.sync_ok(METADATA);
+    }
+    assert_eq!(hourly_tokens(a, s), ["10=1000", "11=600"]);
+    assert_eq!(hourly_tokens(b, s), ["12=1600"]);
 }
 
 fn two_pcs(a: &Pc, b: &Pc, tag: &str) {
@@ -470,7 +517,7 @@ fn hermes_keys_do_not_reveal_the_provider_address() {
     server.with(|s| {
         assert_eq!(
             s.of("message")[0]["event_dedup_key"],
-            s.of("event")[0]["dedup_key"]
+            s.of("usage")[0]["events"][0]["dedup_key"]
         );
         for r in &s.log {
             assert!(!r.body.to_string().contains("llm.internal"));
@@ -511,6 +558,196 @@ fn usage_of_copied_sessions_is_not_counted_twice() {
 }
 
 #[test]
+fn usage_read_again_after_deleting_the_database_counts_once() {
+    for harness in COPYABLE_HARNESSES {
+        let server = Server::start();
+        let (a, c) = (server.pc("a"), server.pc("c"));
+        reread_after_deleting_the_database(&a, &c, &harness, "s");
+        let late = server.pc("late");
+        late.sync_ok(METADATA);
+        assert_eq!(hourly_tokens(&late, "s"), ["12=1600"]);
+    }
+}
+
+#[test]
+fn a_session_on_two_pcs_counts_once_on_a_third() {
+    for harness in COPYABLE_HARNESSES {
+        for a_first in [true, false] {
+            let server = Server::start();
+            let (a, b, c) = (server.pc("a"), server.pc("b"), server.pc("c"));
+            session_read_on_two_pcs(&a, &b, &c, &harness, "s", a_first);
+            let late = server.pc("late");
+            late.sync_ok(METADATA);
+            assert_eq!(hourly_tokens(&late, "s"), ["10=1000", "11=600"]);
+        }
+    }
+}
+
+#[test]
+fn usage_doubled_by_an_older_version_is_repaired() {
+    for harness in COPYABLE_HARNESSES {
+        let server = Server::start();
+        let (a, c) = (server.pc("a"), server.pc("c"));
+        let old = json!({"events": [
+            wire(&turn(&harness, "s", "10:00", 1000), &[]),
+            wire(&turn(&harness, "s", "12:00", 1600), &[]),
+            wire(&turn(&harness, "gone", "10:00", 70), &[]),
+        ]});
+        server.with(|s| drop(s.push(&old)));
+        c.sync_ok(METADATA);
+        assert_eq!(session_tokens(&c, "s"), "2600");
+
+        a.read(&harness, &[], &[turn(&harness, "s", "12:00", 1600)], &[]);
+        a.sync_ok(METADATA);
+        server.with(|s| {
+            drop(s.push(&old));
+            assert_eq!((s.of("event").len(), s.of("usage").len()), (1, 1));
+        });
+        c.sync_ok(METADATA);
+        assert_eq!(hourly_tokens(&c, "s"), ["12=1600"]);
+        assert_eq!(session_tokens(&c, "gone"), "70");
+    }
+}
+
+#[test]
+fn reading_a_session_replaces_its_pulled_usage_record() {
+    for harness in COPYABLE_HARNESSES {
+        let server = Server::start();
+        let (a, c) = (server.pc("a"), server.pc("c"));
+        a.read(&harness, &[], &[turn(&harness, "s", "10:00", 1000)], &[]);
+        a.sync_ok(METADATA);
+        c.sync_ok(METADATA);
+        c.read(&harness, &[], &[turn(&harness, "s", "12:00", 1600)], &[]);
+        assert_eq!(hourly_tokens(&c, "s"), ["12=1600"]);
+        a.read(&harness, &[], &[turn(&harness, "s", "13:00", 900)], &[]);
+        a.sync_ok(METADATA);
+        let out = c.sync_ok(METADATA);
+        assert_eq!((out.pushed.events, out.pulled.events), (0, 0));
+        assert_eq!(hourly_tokens(&c, "s"), ["12=1600"]);
+    }
+}
+
+#[test]
+fn an_interrupted_push_repeats_the_usage_records() {
+    let grok = HarnessId::GROK_BUILD;
+    for lost_answer in [true, false] {
+        let server = Server::start();
+        let (a, c) = (server.pc("a"), server.pc("c"));
+        a.read(&grok, &[], &[turn(&grok, "s", "10:00", 1000)], &[]);
+        a.read(&CC, &[], &[event(&CC, "e", "other")], &[]);
+        server.hook(move |r| match lost_answer {
+            true => r.body["usage"].is_array().then_some(Reply::HandleThenDrop),
+            false => r.body["events"].is_array().then_some(Reply::Drop),
+        });
+        let out = a.sync(METADATA);
+        assert!(matches!(out.error, Some(SyncError::Unreachable(_))));
+        assert_eq!(a.store().sync_state().unwrap().pushed_event, 0);
+        server.unhook();
+        server.clear_log();
+        assert_eq!(a.sync_ok(METADATA).pushed.events, 1);
+        server.with(|s| {
+            assert!(s.log.iter().any(|r| r.body["usage"].is_array()));
+            assert_eq!((s.of("usage").len(), s.of("event").len()), (1, 1));
+        });
+        c.sync_ok(METADATA);
+        assert_eq!(session_tokens(&c, "s"), "1000");
+        server.clear_log();
+        a.sync_ok(METADATA);
+        assert_eq!(server.sent("/push"), 0);
+    }
+}
+
+#[test]
+fn usage_records_are_sent_in_limited_batches() {
+    let zed = HarnessId::ZED;
+    let server = Server::start();
+    let pc = server.pc("a");
+    for (session, n) in [("a", 1200), ("b", 700), ("c", 700), ("d", 2100), ("e", 1)] {
+        let list: Vec<_> = (0..n)
+            .map(|i| event(&zed, &format!("{session}{i}"), session))
+            .collect();
+        pc.read(&zed, &[], &list, &[]);
+    }
+    assert_eq!(pc.sync_ok(METADATA).pushed.events, 4701);
+    let sent = |s: &mut State| -> Vec<usize> {
+        s.log
+            .iter()
+            .filter_map(|r| r.body["usage"].as_array())
+            .map(Vec::len)
+            .collect()
+    };
+    assert_eq!(server.with(sent), [2, 1, 1, 1]);
+    server.clear_log();
+    server.hook(|r| (r.records() > 1).then(|| Reply::Raw(413, "", String::new())));
+    let out = pc.sync_full(METADATA);
+    assert_eq!((out.error, out.skipped), (None, 0));
+}
+
+#[test]
+fn a_refused_usage_record_is_skipped() {
+    let zed = HarnessId::ZED;
+    let server = Server::start();
+    let pc = server.pc("a");
+    let mut list: Vec<_> = (0..30)
+        .map(|i| event(&zed, &format!("k{i}"), &format!("s{i}")))
+        .collect();
+    list.push(event(&zed, "fine", "invalid"));
+    list.push(event(&zed, &"x".repeat(1025), "invalid"));
+    pc.read(&zed, &[], &list, &[]);
+    server.hook(|r| {
+        let usage = r.body["usage"].as_array()?;
+        let refused = usage.iter().any(|u| u["session_ext_id"] == "s7");
+        refused.then(|| error(422, "invalid"))
+    });
+    let out = pc.sync_ok(METADATA);
+    assert_eq!((out.pushed.events, out.skipped), (29, 2));
+    assert_eq!(pc.sync_ok(METADATA).skipped, 0);
+
+    server.hook(|r| r.body["usage"].is_array().then(|| error(422, "invalid")));
+    let out = pc.sync_full(METADATA);
+    assert!(matches!(out.error, Some(SyncError::Invalid(_))));
+    server.unhook();
+    let out = pc.sync_ok(METADATA);
+    assert_eq!((out.pushed.events, out.skipped), (1, 1));
+}
+
+#[test]
+fn a_server_with_another_protocol_gets_nothing() {
+    let server = Server::start();
+    let pc = server.pc("a");
+    let grok = HarnessId::GROK_BUILD;
+    pc.read(&CC, &[session(&CC, "s", "t")], &events("e", 3, "s"), &[]);
+    pc.sync_ok(METADATA);
+    pc.read(&grok, &[], &[turn(&grok, "g", "10:00", 1000)], &[]);
+    let state = |pc: &Pc| -> (SyncState, usize) {
+        let store = pc.store();
+        let pending = store.sessions_to_push(false).unwrap().len();
+        (store.sync_state().unwrap(), pending)
+    };
+    let before = state(&pc);
+    server.clear_log();
+    let check = |want: SyncError| {
+        for out in [pc.sync(METADATA), pc.sync_full(METADATA)] {
+            assert_eq!(out.error, Some(want.clone()));
+        }
+        assert_eq!((server.sent("/push"), server.sent("/changes")), (0, 0));
+        assert_eq!(state(&pc), before);
+        assert!(token(&pc).is_some());
+    };
+    server.with(|s| s.protocol = 1);
+    check(SyncError::WrongProtocol(1));
+    server.with(|s| s.protocol = 2);
+    for status in [401, 403, 404] {
+        server.hook(move |r| r.path.ends_with("/info").then(|| error_page(status)));
+        check(SyncError::UnexpectedAnswer);
+    }
+    server.hook(|r| r.path.ends_with("/info").then(|| error_page(502)));
+    check(SyncError::Server { status: 502 });
+    server.unhook();
+    assert_eq!(pc.sync_ok(METADATA).pushed.events, 1);
+}
+
+#[test]
 fn bad_records_are_skipped_and_counted() {
     let server = Server::start();
     let pc = server.pc("a");
@@ -519,6 +756,7 @@ fn bad_records_are_skipped_and_counted() {
     let m = json!({"harness": "codex", "session_ext_id": "s", "key": "good",
                    "ts": "2026-01-01T10:00:00Z", "role": "user", "kind": null,
                    "tool_name": null, "preview": null, "event_dedup_key": null});
+    let usage = |events: &[Value]| json!({"harness": "claude_code", "session_ext_id": "s", "events": events});
     let bad: Vec<(&str, Value)> = vec![
         ("event", json!("text")),
         ("event", json!({"harness": "codex"})),
@@ -548,6 +786,19 @@ fn bad_records_are_skipped_and_counted() {
         ("message", wire(&m, &[("role", json!("king"))])),
         ("message", wire(&m, &[("key", json!(""))])),
         ("invoice", json!({})),
+        ("usage", usage(&[])),
+        ("usage", usage(&[wire(&e, &[("harness", json!("zed"))])])),
+        (
+            "usage",
+            usage(&[
+                wire(&e, &[]),
+                wire(&e, &[("session_ext_id", json!("other"))]),
+            ]),
+        ),
+        (
+            "usage",
+            usage(&[wire(&e, &[]), wire(&e, &[("dedup_key", json!(""))])]),
+        ),
     ];
     let n = bad.len() as u64;
     server.with(|state| {
@@ -596,7 +847,7 @@ fn a_pull_that_fails_halfway_resumes() {
     server.clear_log();
     let out = b.sync_ok(METADATA);
     assert_eq!(out.pulled.events, 2500 - stored);
-    server.with(|s| assert_eq!(s.log[0].query["since"], "2000"));
+    server.with(|s| assert_eq!(s.log[1].query["since"], "2000"));
     assert_eq!(server.sent("/changes"), 1);
 }
 
@@ -617,7 +868,7 @@ fn cancel_stops_between_requests() {
     let out = sync(pc.data(), METADATA, false, &cancel);
     assert_eq!(out.error, Some(SyncError::Cancelled));
     assert_eq!(out.pushed, counts(1, 4000, 0));
-    assert_eq!(server.with(|s| s.log.len()), 3);
+    assert_eq!(server.with(|s| s.log.len()), 4);
     assert_eq!(pc.sync_ok(METADATA).pushed.events, 500);
 
     server.clear_log();
@@ -679,16 +930,16 @@ fn connecting_checks_the_server_first() {
         try_connect(&server.url, PASSWORD, "a"),
         SyncError::SetupRequired
     );
-    server.with(|s| s.protocol = 2);
+    server.with(|s| s.protocol = 3);
     let error = try_connect(&server.url, PASSWORD, "a");
-    assert_eq!(error, SyncError::WrongProtocol(2));
+    assert_eq!(error, SyncError::WrongProtocol(3));
     assert!(error.to_string().contains("Update TokenBurnTrack"));
     assert!(
-        SyncError::WrongProtocol(0)
+        SyncError::WrongProtocol(1)
             .to_string()
             .contains("Update the sync server")
     );
-    server.with(|s| (s.protocol, s.setup_required) = (1, false));
+    server.with(|s| (s.protocol, s.setup_required) = (2, false));
     server.once("/info", error_page(404));
     assert_eq!(
         try_connect(&server.url, PASSWORD, "a"),
@@ -803,6 +1054,20 @@ fn real_server() {
     a.read(&CC, &[], &events(&tag, 2500, &tag), &[]);
     assert_eq!(a.sync_ok(METADATA).pushed.events, 2500);
     assert_eq!(b.sync_ok(METADATA).pulled.events, 2500);
+
+    let c = Pc::new();
+    connect(c.data(), &url, &user, &password, &format!("c-{tag}")).unwrap();
+    for harness in COPYABLE_HARNESSES {
+        let s = |name: &str| format!("{tag}-{}-{name}", harness.as_str());
+        session_read_on_two_pcs(&a, &b, &c, &harness, &s("a-first"), true);
+        session_read_on_two_pcs(&a, &b, &c, &harness, &s("b-first"), false);
+        let d = Pc::new();
+        connect(d.data(), &url, &user, &password, &format!("d-{tag}")).unwrap();
+        reread_after_deleting_the_database(&d, &c, &harness, &s("reread"));
+        assert_eq!(disconnect(d.data()), Ok(true));
+    }
+    assert_eq!(disconnect(c.data()), Ok(true));
+    b.sync_ok(PREVIEW);
 
     let before = b.events();
     let full = b.sync_full(PREVIEW);

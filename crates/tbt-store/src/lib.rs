@@ -11,5 +11,6 @@ mod worktree;
 
 pub use api::*;
 pub use sync::{
-    COPYABLE_HARNESSES, OutgoingMessage, OutgoingSession, PullTx, SyncBounds, SyncState,
+    COPYABLE_HARNESSES, OutgoingMessage, OutgoingSession, OutgoingUsage, PendingUsage, PullTx,
+    SyncBounds, SyncState,
 };

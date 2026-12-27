@@ -12,7 +12,7 @@ use ureq::{Agent, Body};
 use crate::error::SyncError;
 use crate::wire::Page;
 
-pub(crate) const PROTOCOL: u32 = 1;
+pub(crate) const PROTOCOL: u32 = 2;
 const API: &str = "/api/v1";
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
@@ -103,9 +103,22 @@ impl Client {
         }
     }
 
-    pub fn info(&self) -> Result<Info, SyncError> {
+    fn info(&self) -> Result<Info, SyncError> {
         let answer = self.agent.get(self.url(Call::Info)).call();
         parse(&self.read(Call::Info, answer, "")?)
+    }
+
+    pub fn compatible_info(&self) -> Result<Info, SyncError> {
+        let info = self.info().map_err(|e| match e {
+            SyncError::BadRequest { .. } | SyncError::Unauthorized | SyncError::DeviceRequired => {
+                SyncError::UnexpectedAnswer
+            }
+            e => e,
+        })?;
+        match info.protocol {
+            PROTOCOL => Ok(info),
+            other => Err(SyncError::WrongProtocol(other)),
+        }
     }
 
     pub fn login(&self, username: &str, password: &str, device: &str) -> Result<String, SyncError> {

@@ -15,6 +15,7 @@ use tbt_store::paths::db_path;
 use tbt_sync::{SyncOutcome, connect, sync};
 use tempfile::TempDir;
 
+const MAX_PAGE_BYTES: usize = 16 << 20;
 pub const CC: HarnessId = HarnessId::CLAUDE_CODE;
 pub const PASSWORD: &str = "correct horse";
 pub const PREVIEW: PrivacyLevel = PrivacyLevel::TruncatedPreview;
@@ -33,7 +34,7 @@ pub struct Request {
 
 impl Request {
     pub fn records(&self) -> usize {
-        ["sessions", "events", "messages"]
+        ["sessions", "usage", "events", "messages"]
             .into_iter()
             .filter_map(|list| self.body[list].as_array())
             .map(Vec::len)
@@ -95,7 +96,58 @@ impl State {
             .collect()
     }
 
-    fn push(&mut self, body: &Value) -> Reply {
+    fn push_usage(&mut self, usage: Value) -> Option<u64> {
+        let valid = |v: &Value| v.as_str().is_some_and(|v| (1..=1024).contains(&v.len()));
+        let events = usage["events"].as_array().unwrap();
+        let of_record = |e: &Value| {
+            e["harness"] == usage["harness"]
+                && e["session_ext_id"] == usage["session_ext_id"]
+                && valid(&e["dedup_key"])
+        };
+        if !valid(&usage["harness"])
+            || !valid(&usage["session_ext_id"])
+            || events.is_empty()
+            || !events.iter().all(of_record)
+        {
+            return None;
+        }
+        let size = |usage: &Value| {
+            let events = usage["events"].as_array().unwrap();
+            let tokens = [
+                "input_tokens",
+                "output_tokens",
+                "cache_write_5m_tokens",
+                "cache_write_1h_tokens",
+                "cache_read_tokens",
+            ];
+            let total: u64 = events
+                .iter()
+                .flat_map(|e| tokens.map(|field| e[field].as_u64().unwrap()))
+                .sum();
+            (total, events.len())
+        };
+        let id = [
+            "usage",
+            usage["harness"].as_str().unwrap(),
+            "",
+            usage["session_ext_id"].as_str().unwrap(),
+        ]
+        .map(str::to_owned);
+        match self.records.iter().position(|r| r.id == id) {
+            Some(at) if size(&usage) <= size(&self.records[at].data) => return Some(0),
+            Some(at) => drop(self.records.remove(at)),
+            None => self.records.retain(|r| {
+                r.id[0] != "event"
+                    || r.data["harness"] != usage["harness"]
+                    || r.data["session_ext_id"] != usage["session_ext_id"]
+            }),
+        }
+        let stored = events.len() as u64;
+        self.add(id, usage);
+        Some(stored)
+    }
+
+    pub fn push(&mut self, body: &Value) -> Reply {
         let list = |name: &str| body[name].as_array().cloned().unwrap_or_default();
         let text = |v: &Value, field: &str| v[field].as_str().unwrap().to_owned();
         let kinds: [(&str, &str, &str, &str); 3] = [
@@ -104,6 +156,12 @@ impl State {
             ("messages", "message", "session_ext_id", "key"),
         ];
         let mut done = [0; 3];
+        for usage in list("usage") {
+            match self.push_usage(usage) {
+                Some(events) => done[1] += events,
+                None => return error(422, "invalid"),
+            }
+        }
         for (i, (name, kind, parent, key)) in kinds.into_iter().enumerate() {
             for data in list(name) {
                 let parent = match parent {
@@ -118,6 +176,14 @@ impl State {
                 ];
                 if id[1].is_empty() || id[3].is_empty() || id.iter().any(|v| v.len() > 1024) {
                     return error(422, "invalid");
+                }
+                let replaced = |r: &Record| {
+                    r.id[0] == "usage"
+                        && r.id[1] == id[1]
+                        && r.id[3] == data["session_ext_id"].as_str().unwrap_or_default()
+                };
+                if kind == "event" && self.records.iter().any(replaced) {
+                    continue;
                 }
                 let old = self.records.iter().position(|r| r.id == id);
                 match old {
@@ -169,7 +235,13 @@ impl State {
                     return error(409, "cursor_ahead");
                 }
                 let newer: Vec<&Record> = self.records.iter().filter(|r| r.seq > since).collect();
-                let page = &newer[..newer.len().min(limit)];
+                let mut bytes = 0;
+                let fitting = newer.iter().take(limit).take_while(|r| {
+                    bytes += r.data.to_string().len();
+                    bytes <= MAX_PAGE_BYTES
+                });
+                let fitting = fitting.count().max(1).min(newer.len());
+                let page = &newer[..fitting];
                 let records: Vec<Value> = page
                     .iter()
                     .map(|r| json!({"seq": r.seq, "kind": r.id[0], "device": "d", "data": r.data}))
@@ -178,7 +250,7 @@ impl State {
                     200,
                     json!({"server_id": self.server_id, "records": records,
                            "next": page.last().map_or(since, |r| r.seq),
-                           "has_more": newer.len() > limit}),
+                           "has_more": newer.len() > fitting}),
                 )
             }
             _ => error(404, "not_found"),
@@ -218,7 +290,7 @@ impl Server {
         let url = format!("http://{}", listener.local_addr().unwrap());
         let state = Arc::new(Mutex::new(State {
             server_id: "one".into(),
-            protocol: 1,
+            protocol: 2,
             ..State::default()
         }));
         let shared = Arc::clone(&state);
@@ -357,6 +429,18 @@ impl Pc {
         Store::open(&db_path(self.data())).unwrap()
     }
 
+    pub fn delete_database(&self) {
+        for suffix in ["", "-wal", "-shm"] {
+            let mut path = db_path(self.data()).into_os_string();
+            path.push(suffix);
+            match std::fs::remove_file(path) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => panic!("{e}"),
+                _ => {}
+            }
+        }
+        self.store().insert_price(&price()).unwrap();
+    }
+
     pub fn sync(&self, privacy: PrivacyLevel) -> SyncOutcome {
         sync(self.data(), privacy, false, &AtomicBool::new(false))
     }
@@ -471,6 +555,16 @@ pub fn event(harness: &HarnessId, key: &str, session: &str) -> UsageEvent {
         project_path: Some("/nonexistent/p".into()),
         git_branch: None,
         raw: Some(tbt_core::RawValue::from_string("{\"private\":1}".into()).unwrap()),
+    }
+}
+
+pub fn turn(harness: &HarnessId, session: &str, at: &str, tokens: u64) -> UsageEvent {
+    UsageEvent {
+        ts: ts(&format!("2026-01-01T{at}:00Z")),
+        model: session.into(),
+        input_tokens: tokens,
+        output_tokens: 0,
+        ..event(harness, &format!("{session}:{at}:{tokens}"), session)
     }
 }
 

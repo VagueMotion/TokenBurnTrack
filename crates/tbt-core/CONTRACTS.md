@@ -84,6 +84,11 @@ accepts). If the original was never ingested, the first event counts in full.
 - **Claiming.** When the collector reads a record that was pulled before, the record becomes
   local and is not counted again. For `COPYABLE_HARNESSES` the pulled events and messages of a
   session are deleted when the session becomes local, and later pulls skip them.
+- **Usage records.** The `dedup_key` of `COPYABLE_HARNESSES` can depend on when the app read, so
+  their events are not synchronized one by one. All local events of a session are sent as one
+  `usage` record, which replaces the pulled events of that session as a whole and is never added
+  to them. A session is sent when it has a local event above `pushed_event`, before the ordinary
+  events, because only those advance `pushed_event`.
 - **Row IDs** of `usage_event` and `message` are never reused, because `sync_state.pushed_event`
   and `pushed_message` cover every row up to that ID. Code that deletes such rows must first
   raise `freed_event` and `freed_message`, and rebuild the rollups.

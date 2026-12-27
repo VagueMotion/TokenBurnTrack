@@ -2,7 +2,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use tbt_collector::{CollectorLock, LockAttempt};
-use tbt_core::{ModelPrice, PrivacyLevel, Timestamp};
+use tbt_core::{ModelPrice, PrivacyLevel, Timestamp, UsageEvent};
 use tbt_pricing::PriceCatalog;
 use tbt_store::Store;
 use tbt_store::paths::db_path;
@@ -88,6 +88,9 @@ fn locked_sync(
         return Err(SyncError::NotConnected);
     };
     let mut store = Store::open(&db_path(data_dir))?;
+    let client = Client::new(&url, &token);
+    check_cancel(cancel)?;
+    client.compatible_info()?;
     if out.full {
         store.reset_sync(None)?;
     }
@@ -97,7 +100,7 @@ fn locked_sync(
             privacy,
         },
         store,
-        client: Client::new(&url, &token),
+        client,
         catalog: PriceCatalog::load(Vec::new())?,
         cancel,
         refused: 0,
@@ -112,6 +115,13 @@ fn locked_sync(
     result?;
     run.store.set_last_sync(Timestamp::now())?;
     Ok(())
+}
+
+fn check_cancel(cancel: &AtomicBool) -> Result<(), SyncError> {
+    match cancel.load(Ordering::Relaxed) {
+        true => Err(SyncError::Cancelled),
+        false => Ok(()),
+    }
 }
 
 enum Pull {
@@ -149,13 +159,6 @@ impl Run<'_> {
         }
     }
 
-    fn check_cancel(&self) -> Result<(), SyncError> {
-        match self.cancel.load(Ordering::Relaxed) {
-            true => Err(SyncError::Cancelled),
-            false => Ok(()),
-        }
-    }
-
     fn titles(&self) -> bool {
         self.sender.privacy == PrivacyLevel::TruncatedPreview
     }
@@ -170,6 +173,7 @@ impl Run<'_> {
         }
 
         let upto = self.store.sync_bounds()?;
+        self.push_usage(upto.event)?;
         loop {
             let after = self.store.sync_state()?.pushed_event;
             let batch = self.store.events_to_push(after, upto.event, PUSH_BATCH)?;
@@ -197,13 +201,30 @@ impl Run<'_> {
         Ok(())
     }
 
+    fn push_usage(&mut self, upto: i64) -> Result<(), SyncError> {
+        let after = self.store.sync_state()?.pushed_event;
+        let pending = self.store.usage_to_push(after, upto)?;
+        let mut rest = &pending[..];
+        while !rest.is_empty() {
+            let mut events = 0;
+            let fitting = rest.iter().take_while(|s| {
+                events += s.events;
+                events <= PUSH_BATCH as u64
+            });
+            let (batch, later) = rest.split_at(fitting.count().max(1));
+            self.push_batch(&self.store.load_usage(batch)?)?;
+            rest = later;
+        }
+        Ok(())
+    }
+
     fn push_batch<T: Outgoing>(&mut self, batch: &[T]) -> Result<(), SyncError> {
         let mut waiting = vec![batch];
         while let Some(part) = waiting.pop() {
             let records: Vec<T::Wire> = part.iter().filter_map(|r| r.wire(&self.sender)).collect();
             let mut skipped = part.len() - records.len();
             if !records.is_empty() {
-                self.check_cancel()?;
+                check_cancel(self.cancel)?;
                 match self.client.push(T::LIST, &records) {
                     Ok(n) => self.out.pushed.add(n.sessions, n.events, n.messages),
                     Err(SyncError::TooLarge | SyncError::Invalid(_)) if part.len() > 1 => {
@@ -231,7 +252,7 @@ impl Run<'_> {
     fn pull(&mut self) -> Result<Pull, SyncError> {
         loop {
             let state = self.store.sync_state()?;
-            self.check_cancel()?;
+            check_cancel(self.cancel)?;
             let page = match self.client.changes(state.cursor, PULL_PAGE) {
                 Ok(page) => page,
                 Err(SyncError::CursorAhead) => {
@@ -275,15 +296,16 @@ impl Run<'_> {
             sessions += u64::from(!tx.session_is_local(&s.harness, &s.ext_id)?);
             tx.upsert_session(s)?;
         }
-        if !incoming.events.is_empty() {
+        if !incoming.events.is_empty() || !incoming.usage.is_empty() {
             refresh(&mut self.catalog, tx.model_prices()?)?;
         }
-        let priced: Vec<_> = incoming
-            .events
-            .into_iter()
-            .map(|e| self.catalog.apply(e))
-            .collect();
-        let events = tx.insert_events(&priced)?;
+        let price = |events: Vec<UsageEvent>| -> Vec<_> {
+            events.into_iter().map(|e| self.catalog.apply(e)).collect()
+        };
+        let mut events = tx.insert_events(&price(incoming.events))?;
+        for u in incoming.usage {
+            events += tx.replace_usage(&u.harness, &u.session_ext_id, &price(u.events))?;
+        }
         for (harness, list) in &incoming.messages {
             messages += tx.insert_messages(harness, list)?;
         }

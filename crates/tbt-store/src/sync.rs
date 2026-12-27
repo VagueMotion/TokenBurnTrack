@@ -7,7 +7,7 @@ use tbt_core::{
 };
 
 use crate::api::{Result, Store};
-use crate::db::{DbTs, corrupt, ts_opt};
+use crate::db::{DbTs, corrupt, to_u64, ts_opt};
 use crate::ingest::{self, Origin};
 use crate::{admin, recompute};
 
@@ -19,6 +19,12 @@ pub const COPYABLE_HARNESSES: [HarnessId; 3] = [
 
 pub(crate) fn is_copyable(harness: &str) -> bool {
     COPYABLE_HARNESSES.iter().any(|h| h.as_str() == harness)
+}
+
+pub(crate) fn copyable_sql() -> String {
+    COPYABLE_HARNESSES
+        .map(|h| format!("'{}'", h.as_str()))
+        .join(", ")
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -51,6 +57,19 @@ pub struct OutgoingMessage {
     pub message: MessageRecord,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PendingUsage {
+    pub session: SessionId,
+    pub events: u64,
+}
+
+#[derive(Debug, Clone)]
+pub struct OutgoingUsage {
+    pub harness: HarnessId,
+    pub session_ext_id: String,
+    pub events: Vec<UsageEvent>,
+}
+
 pub(crate) fn next_event_id(conn: &Connection) -> Result<Option<i64>> {
     next_id(
         conn,
@@ -77,7 +96,6 @@ fn next_id(conn: &Connection, sql: &str) -> Result<Option<i64>> {
 pub(crate) fn drop_pulled_usage(conn: &Connection, session: i64) -> Result<()> {
     conn.execute(
         "UPDATE sync_state SET
-           freed_event = max(freed_event, (SELECT COALESCE(MAX(id), 0) FROM usage_event)),
            freed_message = max(freed_message, (SELECT COALESCE(MAX(id), 0) FROM message))",
         [],
     )?;
@@ -85,6 +103,10 @@ pub(crate) fn drop_pulled_usage(conn: &Connection, session: i64) -> Result<()> {
         "DELETE FROM message WHERE session_id = ?1 AND local = 0",
         [session],
     )?;
+    drop_pulled_events(conn, session)
+}
+
+fn drop_pulled_events(conn: &Connection, session: i64) -> Result<()> {
     let hours: BTreeSet<Hour> = conn
         .prepare_cached(
             "SELECT ts FROM usage_event WHERE session_id = ?1 AND source_file_id IS NULL",
@@ -94,6 +116,11 @@ pub(crate) fn drop_pulled_usage(conn: &Connection, session: i64) -> Result<()> {
     if hours.is_empty() {
         return Ok(());
     }
+    conn.execute(
+        "UPDATE sync_state SET
+           freed_event = max(freed_event, (SELECT COALESCE(MAX(id), 0) FROM usage_event))",
+        [],
+    )?;
     conn.execute(
         "UPDATE message SET usage_event_id = NULL WHERE usage_event_id IN
            (SELECT id FROM usage_event WHERE session_id = ?1 AND source_file_id IS NULL)",
@@ -227,6 +254,39 @@ impl Store {
         Ok(())
     }
 
+    pub fn usage_to_push(&self, after: i64, upto: i64) -> Result<Vec<PendingUsage>> {
+        let mut stmt = self.conn.prepare_cached(&format!(
+            "SELECT s.id, s.events FROM session s WHERE s.id IN
+               (SELECT session_id FROM usage_event
+                WHERE id > ?1 AND id <= ?2 AND source_file_id IS NOT NULL
+                  AND +harness_id IN ({}))
+             ORDER BY s.id",
+            copyable_sql()
+        ))?;
+        let rows = stmt.query_map([after, upto], |r| {
+            Ok(PendingUsage {
+                session: SessionId(r.get(0)?),
+                events: to_u64(r.get(1)?),
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn load_usage(&self, sessions: &[PendingUsage]) -> Result<Vec<OutgoingUsage>> {
+        let mut out = Vec::with_capacity(sessions.len());
+        for s in sessions {
+            let events = recompute::local_session_events(&self.conn, s.session)?;
+            if let Some(first) = events.first() {
+                out.push(OutgoingUsage {
+                    harness: first.harness.clone(),
+                    session_ext_id: first.session_ext_id.clone(),
+                    events,
+                });
+            }
+        }
+        Ok(out)
+    }
+
     pub fn events_to_push(
         &self,
         after: i64,
@@ -357,6 +417,21 @@ impl PullTx<'_> {
             self.track_local(harness, ext_id)?;
         }
         ingest::insert_events(&self.tx, None, events)
+    }
+
+    pub fn replace_usage(
+        &mut self,
+        harness: &HarnessId,
+        ext_id: &str,
+        events: &[PricedEvent],
+    ) -> Result<usize> {
+        if self.session_is_local(harness, ext_id)? {
+            return Ok(0);
+        }
+        if let Some(id) = ingest::session_id(&self.tx, harness.as_str(), ext_id)? {
+            drop_pulled_events(&self.tx, id.0)?;
+        }
+        self.insert_events(events)
     }
 
     pub fn insert_messages(

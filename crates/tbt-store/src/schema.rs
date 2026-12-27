@@ -175,12 +175,15 @@ CREATE TABLE sync_state (
 INSERT INTO sync_state(id, machine_id) VALUES (1, lower(hex(randomblob(16))));
 "#;
 
+const V5: &str = "UPDATE sync_state SET cursor = 0, pushed_event = 0;";
+
 pub(crate) fn migrations() -> Migrations<'static> {
     Migrations::new(vec![
         M::up(V1).foreign_key_check(),
         M::up(V2).foreign_key_check(),
         M::up(V3).foreign_key_check(),
         M::up(V4).foreign_key_check(),
+        M::up(V5).foreign_key_check(),
     ])
 }
 
@@ -274,5 +277,26 @@ mod tests {
             )
             .unwrap();
         assert_eq!(state, (32, 0, 0, 0));
+    }
+
+    #[test]
+    fn v4_data_is_sent_and_read_again() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        migrations().to_version(&mut conn, 4).unwrap();
+        conn.execute_batch(
+            "UPDATE sync_state SET machine_id = 'pc', server_id = 'srv', cursor = 1,
+               pushed_event = 2, pushed_message = 3, freed_event = 4, freed_message = 5;",
+        )
+        .unwrap();
+        migrations().to_latest(&mut conn).unwrap();
+        let state: String = conn
+            .query_row(
+                "SELECT concat_ws(' ', machine_id, server_id, cursor, pushed_event,
+                   pushed_message, freed_event, freed_message) FROM sync_state",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(state, "pc srv 0 0 3 4 5");
     }
 }

@@ -6,6 +6,7 @@ use tbt_core::{EventId, HarnessId, Hour, Micros, PriceId, SessionId, Timestamp, 
 use crate::api::{Affected, CostUpdate, RecomputeFilter, RecomputeRow, Result};
 use crate::db::{DbTs, Params, fmt_ts, to_u64};
 use crate::ingest::update_active_seconds;
+use crate::sync::copyable_sql;
 
 const EVENT_ROWS: &str =
     "SELECT e.id, e.session_id, e.harness_id, e.dedup_key, s.ext_id, e.ts, e.provider,
@@ -97,12 +98,25 @@ pub(crate) fn local_events(
 ) -> Result<Vec<(EventId, UsageEvent)>> {
     let mut stmt = conn.prepare_cached(&format!(
         "{EVENT_ROWS} WHERE e.id > ?1 AND e.id <= ?2 AND e.source_file_id IS NOT NULL
-         ORDER BY e.id LIMIT ?3"
+           AND +e.harness_id NOT IN ({})
+         ORDER BY e.id LIMIT ?3",
+        copyable_sql()
     ))?;
     let limit = i64::try_from(limit).unwrap_or(i64::MAX);
     let rows = stmt.query_map([after, upto, limit], |r| {
         event_row(r).map(|row| (row.id, row.event))
     })?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+pub(crate) fn local_session_events(
+    conn: &Connection,
+    session: SessionId,
+) -> Result<Vec<UsageEvent>> {
+    let mut stmt = conn.prepare_cached(&format!(
+        "{EVENT_ROWS} WHERE e.session_id = ?1 AND e.source_file_id IS NOT NULL ORDER BY e.id"
+    ))?;
+    let rows = stmt.query_map([session.0], |r| event_row(r).map(|row| row.event))?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
