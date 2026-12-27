@@ -152,11 +152,38 @@ const V3: &str = r#"
 CREATE TABLE worktree (path TEXT PRIMARY KEY, main TEXT NOT NULL) WITHOUT ROWID;
 "#;
 
+const V4: &str = r#"
+ALTER TABLE project ADD COLUMN local INTEGER NOT NULL DEFAULT 1;
+ALTER TABLE session ADD COLUMN local INTEGER NOT NULL DEFAULT 1;
+ALTER TABLE session ADD COLUMN synced_json TEXT;
+ALTER TABLE message ADD COLUMN local INTEGER NOT NULL DEFAULT 1;
+CREATE INDEX ix_message_event ON message(usage_event_id) WHERE usage_event_id IS NOT NULL;
+
+UPDATE session SET local = 0
+WHERE events = 0 AND title IS NULL AND git_branch IS NULL AND harness_version IS NULL
+  AND ended_at IS NULL AND cumulative_json IS NULL
+  AND parent_session_id IS NULL AND resumed_from_session_id IS NULL
+  AND NOT EXISTS (SELECT 1 FROM message m WHERE m.session_id = session.id);
+
+CREATE TABLE sync_state (
+  id INTEGER PRIMARY KEY CHECK (id = 1), machine_id TEXT NOT NULL,
+  server_id TEXT, cursor INTEGER NOT NULL DEFAULT 0,
+  pushed_event INTEGER NOT NULL DEFAULT 0, pushed_message INTEGER NOT NULL DEFAULT 0,
+  last_sync TEXT,
+  freed_event INTEGER NOT NULL DEFAULT 0, freed_message INTEGER NOT NULL DEFAULT 0
+);
+INSERT INTO sync_state(id, machine_id) VALUES (1, lower(hex(randomblob(16))));
+"#;
+
+const V5: &str = "UPDATE sync_state SET cursor = 0, pushed_event = 0;";
+
 pub(crate) fn migrations() -> Migrations<'static> {
     Migrations::new(vec![
         M::up(V1).foreign_key_check(),
         M::up(V2).foreign_key_check(),
         M::up(V3).foreign_key_check(),
+        M::up(V4).foreign_key_check(),
+        M::up(V5).foreign_key_check(),
     ])
 }
 
@@ -198,5 +225,78 @@ mod tests {
     #[test]
     fn migrations_are_valid() {
         migrations().validate().unwrap();
+    }
+
+    #[test]
+    fn v3_data_is_local_except_placeholders() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        migrations().to_version(&mut conn, 3).unwrap();
+        conn.execute_batch(
+            "INSERT INTO harness(id, display_name) VALUES ('codex', 'Codex');
+             INSERT INTO source_file(id, harness_id, path, cursor_json, first_seen)
+               VALUES (1, 'codex', '/a', 'null', '2026-01-01T10:00:00.000000000Z');
+             INSERT INTO project(id, path) VALUES (1, '/p');
+             INSERT INTO session(id, harness_id, ext_id, title, events, started_at) VALUES
+               (1, 'codex', 'read', NULL, 1, '2026-01-01T10:00:00.000000000Z'),
+               (2, 'codex', 'placeholder', NULL, 0, '2026-01-01T10:00:00.000000000Z'),
+               (3, 'codex', 'titled', 't', 0, '2026-01-01T10:00:00.000000000Z'),
+               (4, 'codex', 'messages', NULL, 0, '2026-01-01T10:00:00.000000000Z');
+             INSERT INTO usage_event(harness_id, dedup_key, session_id, ts, provider, model,
+               input_tokens, output_tokens, cache_write_5m_tokens, cache_write_1h_tokens,
+               cache_read_tokens, reasoning_tokens, cost_micros, source_file_id, project_id)
+               VALUES ('codex', 'k', 1, '2026-01-01T10:00:00.000000000Z', 'openai', 'gpt', 1, 1, 0,
+                       0, 0, 0, 0, 1, 1);
+             INSERT INTO message(session_id, key, ts, role)
+               VALUES (4, 'm', '2026-01-01T10:00:00.000000000Z', 'user');",
+        )
+        .unwrap();
+        migrations().to_latest(&mut conn).unwrap();
+
+        let ids = |sql: &str| -> Vec<i64> {
+            conn.prepare(sql)
+                .unwrap()
+                .query_map([], |r| r.get(0))
+                .unwrap()
+                .collect::<rusqlite::Result<_>>()
+                .unwrap()
+        };
+        assert_eq!(
+            ids("SELECT id FROM session WHERE local = 1 AND synced_json IS NULL ORDER BY id"),
+            [1, 3, 4]
+        );
+        assert_eq!(
+            ids("SELECT id FROM project WHERE local = 1 ORDER BY id"),
+            [0, 1]
+        );
+        assert_eq!(ids("SELECT COUNT(*) FROM message WHERE local = 1"), [1]);
+        let state: (i64, i64, i64, i64) = conn
+            .query_row(
+                "SELECT length(machine_id), cursor, pushed_event, pushed_message FROM sync_state",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )
+            .unwrap();
+        assert_eq!(state, (32, 0, 0, 0));
+    }
+
+    #[test]
+    fn v4_data_is_sent_and_read_again() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        migrations().to_version(&mut conn, 4).unwrap();
+        conn.execute_batch(
+            "UPDATE sync_state SET machine_id = 'pc', server_id = 'srv', cursor = 1,
+               pushed_event = 2, pushed_message = 3, freed_event = 4, freed_message = 5;",
+        )
+        .unwrap();
+        migrations().to_latest(&mut conn).unwrap();
+        let state: String = conn
+            .query_row(
+                "SELECT concat_ws(' ', machine_id, server_id, cursor, pushed_event,
+                   pushed_message, freed_event, freed_message) FROM sync_state",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(state, "pc srv 0 0 3 4 5");
     }
 }

@@ -63,7 +63,7 @@ fn toggle_and_roots_round_trip_through_the_store() {
 
     let data = StoreData::new(f.db.clone());
     assert_eq!(DataSource::db_path(&data), Some(f.db.clone()));
-    let loaded = HarnessesData::load(&data).unwrap();
+    let loaded = HarnessesData::load(&data, None).unwrap();
     let card = loaded
         .cards
         .iter()
@@ -80,7 +80,7 @@ fn toggle_and_roots_round_trip_through_the_store() {
 
     apply_edit(&f.db, &id, &HarnessEdit::Roots(None)).unwrap();
     assert_eq!(config(&f.db, &id).roots, None);
-    let loaded = HarnessesData::load(&data).unwrap();
+    let loaded = HarnessesData::load(&data, None).unwrap();
     let card = loaded
         .cards
         .iter()

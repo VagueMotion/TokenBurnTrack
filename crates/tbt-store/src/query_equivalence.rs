@@ -293,6 +293,9 @@ proptest! {
         conn.execute_batch(
             "DROP TABLE hourly_model_usage; DROP TABLE hourly_session_usage;
              DROP INDEX ix_session_resumed; DROP TABLE worktree;
+             DROP INDEX ix_message_event; DROP TABLE sync_state;
+             ALTER TABLE project DROP COLUMN local; ALTER TABLE message DROP COLUMN local;
+             ALTER TABLE session DROP COLUMN local; ALTER TABLE session DROP COLUMN synced_json;
              PRAGMA user_version = 1;",
         )
         .unwrap();

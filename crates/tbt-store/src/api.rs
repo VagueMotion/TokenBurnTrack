@@ -9,6 +9,7 @@ use tbt_core::{
     TimeRange, Timestamp, TokenCounts, UsageEvent,
 };
 
+use crate::ingest::Origin;
 use crate::{admin, ingest, query, recompute, schema};
 
 pub type Result<T, E = StoreError> = std::result::Result<T, E>;
@@ -32,11 +33,11 @@ pub enum StoreError {
 }
 
 pub struct Store {
-    conn: rusqlite::Connection,
+    pub(crate) conn: rusqlite::Connection,
 }
 
 impl Store {
-    fn writable(&self) -> Result<()> {
+    pub(crate) fn writable(&self) -> Result<()> {
         if self.conn.is_readonly(rusqlite::MAIN_DB)? {
             return Err(StoreError::ReadOnly);
         }
@@ -265,7 +266,7 @@ impl SourceTx<'_> {
     }
 
     pub fn upsert_project(&mut self, path: Option<&str>) -> Result<ProjectId> {
-        ingest::upsert_project(&self.tx, path)
+        ingest::upsert_project(&self.tx, path, Origin::Local)
     }
 
     pub fn upsert_session(
@@ -273,7 +274,7 @@ impl SourceTx<'_> {
         session: &SessionUpsert,
         project: ProjectId,
     ) -> Result<SessionId> {
-        ingest::upsert_session(&self.tx, session, project)
+        ingest::upsert_session(&self.tx, session, project, Origin::Local)
     }
 
     pub fn session_id(&self, harness: &HarnessId, ext_id: &str) -> Result<Option<SessionId>> {
@@ -309,7 +310,7 @@ impl SourceTx<'_> {
     }
 
     pub fn insert_messages(&mut self, messages: &[MessageRecord]) -> Result<usize> {
-        ingest::insert_messages(&self.tx, self.harness.as_str(), messages)
+        ingest::insert_messages(&self.tx, self.harness.as_str(), messages, Origin::Local)
     }
 
     pub fn save_cursor(&mut self, cursor: &Cursor, now: Timestamp) -> Result<()> {

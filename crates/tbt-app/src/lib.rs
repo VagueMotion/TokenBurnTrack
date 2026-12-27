@@ -7,6 +7,7 @@ pub mod data;
 pub mod export;
 pub mod pages;
 pub mod palette;
+pub mod server_sync;
 pub mod tray;
 pub mod ui;
 pub mod ui_state;
@@ -94,7 +95,12 @@ pub fn run() {
                 }
             })
             .detach();
-            let shared = workspace::Shared::new(data.clone(), sync.clone(), cx);
+            let shared = workspace::Shared::new(
+                data.clone(),
+                sync.clone(),
+                tbt_collector::default_config_path(),
+                cx,
+            );
             if update::enabled() {
                 update::spawn_check(shared.app_state().clone(), cx);
             }

@@ -28,7 +28,9 @@ use crate::pages::projects::ProjectsPage;
 use crate::pages::session_detail::SessionDetailPage;
 use crate::pages::sessions::SessionsPage;
 use crate::pages::settings::SettingsPage;
+use crate::pages::settings::general::effective_data_dir;
 use crate::palette::{harness_color, harness_label};
+use crate::server_sync::ServerSync;
 use crate::{ui_state, window_state};
 
 const REPO_URL: &str = "https://github.com/VagueMotion/TokenBurnTrack";
@@ -52,6 +54,7 @@ pub struct Workspace {
     settings: Option<Entity<SettingsPage>>,
     detail: Option<(SessionId, AnyView)>,
     sync: Entity<CollectorBridge>,
+    server_sync: Entity<ServerSync>,
     calendar: Entity<CalendarState>,
     custom_open: bool,
     title_drag: bool,
@@ -113,28 +116,44 @@ impl WindowControl {
 pub struct Shared {
     app_state: Entity<AppState>,
     sync: Entity<CollectorBridge>,
+    server_sync: Entity<ServerSync>,
     data: Arc<dyn DataSource>,
 }
 
 impl gpui::Global for Shared {}
 
 impl Shared {
-    pub fn new(data: Arc<dyn DataSource>, sync: SyncSource, cx: &mut App) -> Shared {
+    pub fn new(
+        data: Arc<dyn DataSource>,
+        sync: SyncSource,
+        config_path: Option<std::path::PathBuf>,
+        cx: &mut App,
+    ) -> Shared {
         let app_state = cx.new(|_| AppState::default());
         crate::pages::session_detail::debug_open_from_env(&app_state, cx);
         let sync = {
             let (app_state, data) = (app_state.clone(), data.clone());
-            cx.new(|cx| CollectorBridge::new(sync, app_state, data, cx))
+            let config_path = config_path.clone();
+            cx.new(|cx| CollectorBridge::new(sync, app_state, data, config_path, cx))
+        };
+        let server_sync = {
+            let data_dir = effective_data_dir(data.db_path().as_deref());
+            cx.new(|cx| ServerSync::new(app_state.clone(), &sync, data_dir, config_path, cx))
         };
         Shared {
             app_state,
             sync,
+            server_sync,
             data,
         }
     }
 
     pub fn app_state(&self) -> &Entity<AppState> {
         &self.app_state
+    }
+
+    pub fn server_sync(&self) -> &Entity<ServerSync> {
+        &self.server_sync
     }
 }
 
@@ -146,7 +165,7 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let shared = Shared::new(data, sync, cx);
+        let shared = Shared::new(data, sync, None, cx);
         Self::with_shared(shared, start, window, cx)
     }
 
@@ -214,6 +233,7 @@ impl Workspace {
         let Shared {
             app_state,
             sync,
+            server_sync,
             data,
         } = shared;
         cx.observe(&app_state, |_, _, cx| cx.notify()).detach();
@@ -274,6 +294,7 @@ impl Workspace {
             settings: None,
             detail: None,
             sync,
+            server_sync,
             calendar,
             custom_open: false,
             title_drag: false,
@@ -310,7 +331,8 @@ impl Workspace {
                 page.into()
             }
             Page::Settings => {
-                let page = cx.new(|cx| SettingsPage::new(s, d, window, cx));
+                let sync = self.server_sync.clone();
+                let page = cx.new(|cx| SettingsPage::new(s, d, sync, window, cx));
                 cx.observe(&page, |_, _, cx| cx.notify()).detach();
                 self.settings = Some(page.clone());
                 page.into()

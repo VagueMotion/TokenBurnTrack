@@ -247,6 +247,41 @@ fn wave2_data_keeps_its_pinned_totals() {
 }
 
 #[test]
+fn migrated_wave2_data_is_ready_to_be_pushed() {
+    let copy = migrated();
+    let store = Store::open(&copy.path).unwrap();
+    let state = store.sync_state().unwrap();
+    assert_eq!(state.machine_id.len(), 32);
+    assert_eq!(
+        (state.cursor, state.pushed_event, state.pushed_message),
+        (0, 0, 0)
+    );
+    assert_eq!((state.server_id, state.last_sync), (None, None));
+    let bounds = store.sync_bounds().unwrap();
+    let events = store.events_to_push(0, bounds.event, usize::MAX).unwrap();
+    assert_eq!(events.len() as u64, TOTAL_EVENTS);
+    let messages = store
+        .messages_to_push(0, bounds.message, usize::MAX)
+        .unwrap();
+    assert_eq!(messages.len(), 1455);
+    let conn = Connection::open(&copy.path).unwrap();
+    let placeholders: i64 = conn
+        .query_row("SELECT COUNT(*) FROM session WHERE local = 0", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    let sessions = store.sessions_to_push(true).unwrap();
+    assert_eq!(sessions.len() as i64 + placeholders, 31);
+    for (_, event) in &events {
+        assert!(
+            sessions
+                .iter()
+                .any(|s| s.session.ext_id == event.session_ext_id)
+        );
+    }
+}
+
+#[test]
 fn all_read_queries_work_on_the_migrated_wave2_db() {
     let copy = migrated();
     let store = Store::open_read_only(&copy.path).unwrap();
