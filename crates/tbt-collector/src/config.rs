@@ -38,7 +38,7 @@ impl Default for CollectorConfig {
             collect_while_closed: false,
             minimize_to_tray: false,
             update_prices_daily: false,
-            update_prices_for_new_models: false,
+            update_prices_for_new_models: true,
             server_sync_interval_minutes: None,
         }
     }

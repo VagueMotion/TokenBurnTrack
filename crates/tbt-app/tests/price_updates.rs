@@ -247,13 +247,27 @@ fn error(updates: &Entity<PriceUpdates>, cx: &TestAppContext) -> Option<String> 
 fn both_toggles_off_never_fetch(cx: &mut TestAppContext) {
     let pc = Pc::new();
     pc.call("openai", "gpt-new", ago(1));
-    let updates = pc.start(cx);
-    wait(cx, 3);
     pc.toggles(false, false);
+    let updates = pc.start(cx);
     wait(cx, 3);
     updates.update(cx, |p, cx| p.check_now(cx));
     cx.run_until_parked();
     assert_eq!(pc.fetches(), 0);
+}
+
+#[gpui::test]
+fn without_a_config_only_new_models_are_priced(cx: &mut TestAppContext) {
+    let pc = Pc::new();
+    pc.lists(&[("gpt-new", "2"), ("gpt-other", "3")]);
+    let _updates = pc.start(cx);
+    wait(cx, 3);
+    assert_eq!(pc.fetches(), 0);
+
+    pc.call("openai", "gpt-new", ago(1));
+    wait(cx, 3);
+    assert_eq!(pc.fetches(), 1);
+    assert_eq!(pc.costs("gpt-new"), [2000]);
+    assert!(pc.rows("gpt-other").is_empty());
 }
 
 #[gpui::test]
@@ -638,7 +652,14 @@ fn switching_off_during_a_download_drops_it(cx: &mut TestAppContext) {
     pc.toggles(true, false);
     pc.lists(&[("gpt-a", "2")]);
     let config = pc.config();
-    pc.during_fetch(move || CollectorConfig::default().save(&config).unwrap());
+    pc.during_fetch(move || {
+        CollectorConfig {
+            update_prices_for_new_models: false,
+            ..CollectorConfig::default()
+        }
+        .save(&config)
+        .unwrap()
+    });
     let _updates = pc.start(cx);
     wait(cx, 4);
     assert_eq!(pc.fetches(), 1);
@@ -720,6 +741,7 @@ fn open_prices(
 #[gpui::test]
 fn each_checkbox_saves_its_key_and_checks_at_once(cx: &mut TestAppContext) {
     let pc = Pc::new();
+    pc.toggles(false, false);
     pc.call("openai", "gpt-new", ago(1));
     let data = Arc::new(StoreData::from_data_dir(Some(pc.data_dir())));
     let (updates, mut cx) = open_prices(&pc, data, cx);

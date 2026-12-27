@@ -221,9 +221,9 @@ The app makes three kinds of request:
 
 - At startup it asks GitHub for the latest release to tell you about a new version. Turn
   this off in *Settings → General* or with `check_for_updates = false`.
-- The optional LiteLLM price import downloads the public price list when you click it in
-  *Settings → Prices*. Two options there, both off by default, also download it while the app
-  is open: once a day, or when a model has no price.
+- It downloads LiteLLM's public price list when a model has no price, while the app is open.
+  Turn this off in *Settings → Prices* or with `update_prices_for_new_models = false`. The
+  list is also downloaded when you click the import there, or once a day if you turn that on.
 - If you connect a sync server in *Settings → Synchronization*, the app exchanges usage
   data with that server. Without one, no usage data is sent anywhere.
 
