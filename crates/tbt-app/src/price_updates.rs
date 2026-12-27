@@ -45,9 +45,9 @@ impl State {
         config.update_prices_daily && elapsed(self.last_full_pull, now)
     }
 
-    fn model_check_due(&self, candidates: &[UnpricedModel], now: Timestamp) -> bool {
+    fn model_check_due(&self, missing: &[UnpricedModel], now: Timestamp) -> bool {
         let recheck = elapsed(self.last_model_check, now);
-        candidates.iter().any(|c| {
+        missing.iter().any(|c| {
             let checked = self
                 .checked_models
                 .iter()
@@ -90,31 +90,34 @@ fn with_gated_store<T>(
 
 fn apply(
     store: &mut Store,
-    text: &str,
+    text: Option<&str>,
     config: &CollectorConfig,
     mut state: State,
 ) -> anyhow::Result<(State, bool)> {
     let now = Timestamp::now();
-    let full = state.full_pull_due(config, now);
     let new_models = config.update_prices_for_new_models;
     let mut changed = false;
-    if full {
-        changed |= ops::apply_import(store, text, now)?.recompute.rows_written > 0;
-        state.last_full_pull = Some(now);
-    } else if new_models {
-        let candidates = ops::load_candidates(store)?;
-        let imported = ops::import_models(store, text, now, &candidates)?;
-        changed |= imported.recompute.rows_written > 0;
+    if let Some(text) = text {
+        if state.full_pull_due(config, now) {
+            changed |= ops::apply_import(store, text, now)?.recompute.rows_written > 0;
+            state.last_full_pull = Some(now);
+        } else if new_models {
+            let missing = ops::load_unpriced(store)?.missing;
+            let imported = ops::import_models(store, text, now, &missing)?;
+            changed |= imported.recompute.rows_written > 0;
+        }
     }
     if new_models {
-        changed |= ops::backdate_unpriced(store)?.rows_written > 0;
+        let priced = ops::price_from_stored_rows(store)?;
+        changed |= priced.rows_written > 0 || priced.events_changed > 0;
+    }
+    if new_models && text.is_some() {
         state.last_model_check = Some(now);
-        state.checked_models = ops::load_candidates(store)?
+        state.checked_models = ops::load_unpriced(store)?
+            .missing
             .into_iter()
             .map(|m| (m.provider, m.model))
             .collect();
-    } else {
-        state.checked_models.clear();
     }
     Ok((state, changed))
 }
@@ -210,14 +213,17 @@ impl PriceUpdates {
         }
         self.running = true;
         self._job = cx.spawn(async move |this, cx| {
-            let candidates = cx
+            let unpriced = cx
                 .background_executor()
-                .spawn(async move { ops::load_candidates(&Store::open_read_only(&db)?) })
+                .spawn(async move { ops::load_unpriced(&Store::open_read_only(&db)?) })
                 .await;
             this.update(cx, |s, cx| {
                 s.running = false;
-                if let Ok(candidates) = candidates {
-                    s.download_if_due(&config, &candidates, cx);
+                let unpriced = unpriced.unwrap_or_default();
+                if unpriced.priceable.is_empty() {
+                    s.download_if_due(&config, &unpriced.missing, cx);
+                } else {
+                    s.start_apply(None, config, cx);
                 }
             })
             .ok();
@@ -227,13 +233,13 @@ impl PriceUpdates {
     fn download_if_due(
         &mut self,
         config: &CollectorConfig,
-        candidates: &[UnpricedModel],
+        missing: &[UnpricedModel],
         cx: &mut Context<Self>,
     ) {
         let now = Timestamp::now();
         let cause = Cause {
             daily: self.state.full_pull_due(config, now),
-            new_models: self.state.model_check_due(candidates, now),
+            new_models: self.state.model_check_due(missing, now),
         };
         if !cause.daily && !cause.new_models {
             return;
@@ -260,24 +266,34 @@ impl PriceUpdates {
     }
 
     fn apply_held(&mut self, cx: &mut Context<Self>) {
-        let (Some(db), Ok(config)) = (self.db.clone(), load_config(self.config_path.as_deref()))
-        else {
+        let Ok(config) = load_config(self.config_path.as_deref()) else {
             return;
         };
-        let Some(download) = self.held.take() else {
-            return;
-        };
-        if !download.cause.still_wanted(&config) {
-            return;
+        let wanted = |d: &Download| d.cause.still_wanted(&config);
+        if let Some(download) = self.held.take().filter(wanted) {
+            self.start_apply(Some(download), config, cx);
         }
-        let (gate, state, text) = (self.gate.clone(), self.state.clone(), download.text.clone());
+    }
+
+    fn start_apply(
+        &mut self,
+        download: Option<Download>,
+        config: CollectorConfig,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(db) = self.db.clone() else {
+            return;
+        };
+        let (gate, state) = (self.gate.clone(), self.state.clone());
+        let text = download.as_ref().map(|d| d.text.clone());
         self.running = true;
         self._job = cx.spawn(async move |this, cx| {
             let result = cx
                 .background_executor()
                 .spawn(async move {
-                    let applied =
-                        with_gated_store(&gate, &db, |store| apply(store, &text, &config, state))?;
+                    let applied = with_gated_store(&gate, &db, |store| {
+                        apply(store, text.as_ref().map(|t| t.as_str()), &config, state)
+                    })?;
                     window_state::save(&db.with_file_name(STATE_FILE), &applied.0).ok();
                     Ok::<_, WriteError>(applied)
                 })
@@ -294,7 +310,7 @@ impl PriceUpdates {
                         }
                         cx.notify();
                     }
-                    Err(WriteError::Busy) => s.held = Some(download),
+                    Err(WriteError::Busy) => s.held = download,
                     Err(WriteError::Failed(e)) => s.fail(&e, cx),
                 }
             })

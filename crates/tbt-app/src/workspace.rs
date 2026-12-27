@@ -172,6 +172,10 @@ impl Shared {
         &self.app_state
     }
 
+    pub fn collector(&self) -> &Entity<CollectorBridge> {
+        &self.sync
+    }
+
     pub fn server_sync(&self) -> &Entity<ServerSync> {
         &self.server_sync
     }

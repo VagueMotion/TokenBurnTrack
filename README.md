@@ -205,6 +205,8 @@ Everything stays on your machine unless you connect a sync server. The data dire
   login (a token, never the password) and the fingerprint of the certificate you trusted, and
   a lock so only one synchronization runs;
 - `window_state.json` and `ui_state.json`: the remembered window and view;
+- `price_updates.json`: when prices were last updated automatically, and which models still
+  had no price then;
 - `logs/`: daily-rotated daemon logs (30 days kept).
 
 Message content depends on the `privacy` setting:

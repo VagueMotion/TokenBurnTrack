@@ -111,10 +111,12 @@ Two options in *Settings → Prices* download the LiteLLM price list and apply i
 preview. Both are off by default and work only while the app is open:
 
 - **Update all prices once a day** (`update_prices_daily`) keeps prices current. LiteLLM's
-  prices then replace the bundled ones for new calls. Your own overrides still win, and past
-  calls keep their cost.
+  prices then replace the bundled ones for new calls. Your own overrides still win, and
+  past calls that already have a cost keep it.
 - **Get prices when a new model has none** (`update_prices_for_new_models`) adds prices only
   for models without one. Past calls of that model are priced too, at the current price.
+  This covers models from Anthropic, OpenAI, Google, DeepSeek, xAI and Mistral that match no
+  existing price row; local models never cause a download.
   If LiteLLM doesn't list the model yet, the app looks again once a day while you use it.
   Later price changes are not picked up; turn on the daily update for that.
 

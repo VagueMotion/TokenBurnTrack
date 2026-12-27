@@ -428,13 +428,13 @@ fn a_daily_pull_keeps_past_costs_until_new_models_is_on(cx: &mut TestAppContext)
     pc.toggles(true, true);
     updates.update(cx, |p, cx| p.check_now(cx));
     cx.run_until_parked();
-    assert_eq!(pc.fetches(), 2);
+    assert_eq!(pc.fetches(), 1);
     assert_eq!(pc.costs("gpt-new"), [2000]);
     assert_eq!(pc.costs("gpt-old"), [1000]);
 }
 
 #[gpui::test]
-fn a_daily_pull_without_new_models_forgets_checked_models(cx: &mut TestAppContext) {
+fn a_checked_model_listed_by_a_daily_pull_is_priced_when_switched_on(cx: &mut TestAppContext) {
     let pc = Pc::new();
     pc.call("openai", "gpt-new", ago(5));
     pc.toggles(false, true);
@@ -451,7 +451,46 @@ fn a_daily_pull_without_new_models_forgets_checked_models(cx: &mut TestAppContex
     pc.toggles(true, true);
     updates.update(cx, |p, cx| p.check_now(cx));
     cx.run_until_parked();
-    assert_eq!((pc.fetches(), pc.costs("gpt-new")), (3, vec![2000]));
+    assert_eq!((pc.fetches(), pc.costs("gpt-new")), (2, vec![2000]));
+}
+
+#[gpui::test]
+fn calls_left_unpriced_by_an_interrupted_update_are_priced(cx: &mut TestAppContext) {
+    let pc = Pc::new();
+    pc.call("openai", "gpt-new", ago(5));
+    pc.call("openai", "gpt-new", ago(3));
+    pc.insert(price("gpt-new", PriceSource::Imported, ago(5), "2"));
+    assert_eq!(pc.costs("gpt-new"), [0, 0]);
+    pc.toggles(false, true);
+    let _updates = pc.start(cx);
+    wait(cx, 3);
+    assert_eq!((pc.fetches(), pc.costs("gpt-new")), (0, vec![2000, 2000]));
+}
+
+#[gpui::test]
+fn older_calls_of_an_imported_model_need_no_download(cx: &mut TestAppContext) {
+    let pc = Pc::new();
+    pc.call("openai", "gpt-new", ago(5));
+    pc.lists(&[("gpt-new", "2")]);
+    pc.toggles(false, true);
+    let _updates = pc.start(cx);
+    wait(cx, 1);
+    assert_eq!((pc.fetches(), pc.costs("gpt-new")), (1, vec![2000]));
+
+    pc.call("openai", "gpt-new", ago(50));
+    wait(cx, 2);
+    assert_eq!((pc.fetches(), pc.costs("gpt-new")), (1, vec![2000, 2000]));
+}
+
+#[gpui::test]
+fn a_failing_model_check_does_not_hide_the_daily_error(cx: &mut TestAppContext) {
+    let pc = Pc::new();
+    pc.insert(price("gpt-bad", PriceSource::User, ago(5), "-1"));
+    pc.toggles(true, true);
+    let updates = pc.start(cx);
+    wait(cx, 2);
+    assert_eq!(pc.fetches(), 1);
+    assert!(error(&updates, cx).unwrap().contains("negative rate"));
 }
 
 #[gpui::test]
@@ -565,7 +604,7 @@ fn backdating_only_moves_the_earliest_imported_start_earlier() {
     let before = pc.calls("gpt-new");
     assert_eq!(pc.costs("gpt-new"), [0, 2000, 3000]);
 
-    let out = ops::with_writable_store(&pc.db(), ops::backdate_unpriced).unwrap();
+    let out = ops::with_writable_store(&pc.db(), ops::price_from_stored_rows).unwrap();
     assert_eq!((out.rows_written, out.events_changed), (1, 1));
     let after = pc.calls("gpt-new");
     assert_eq!(after[0].2, Some(first));
@@ -575,7 +614,7 @@ fn backdating_only_moves_the_earliest_imported_start_earlier() {
     assert_eq!(pc.rows("gpt-kept")[0].effective_from, kept.effective_from);
     assert_eq!(pc.costs("gpt-kept"), [0]);
 
-    let again = ops::with_writable_store(&pc.db(), ops::backdate_unpriced).unwrap();
+    let again = ops::with_writable_store(&pc.db(), ops::price_from_stored_rows).unwrap();
     assert_eq!(again, ops::Outcome::default());
 }
 
@@ -668,6 +707,24 @@ fn mock_data_never_fetches(cx: &mut TestAppContext) {
     updates.update(&mut cx, |p, cx| p.check_now(cx));
     wait(&mut cx, 3);
     assert_eq!(pc.fetches(), 0);
+}
+
+#[gpui::test]
+fn price_updates_wait_for_the_gate_of_the_collector(cx: &mut TestAppContext) {
+    let pc = Pc::new();
+    pc.toggles(true, false);
+    pc.lists(&[("gpt-new", "2")]);
+    let data = Arc::new(StoreData::from_data_dir(Some(pc.data_dir())));
+    let (config, fetch) = (Some(pc.config()), pc.fetch());
+    let shared =
+        cx.update(|cx| Shared::with_price_fetch(data, SyncSource::Mock, config, fetch, cx));
+    let gate = shared.collector().read_with(cx, |b, _| b.write_gate());
+    let held = gate.lock().unwrap();
+    wait(cx, 2);
+    assert_eq!((pc.fetches(), pc.rows("gpt-new").len()), (1, 0));
+    drop(held);
+    wait(cx, 1);
+    assert_eq!((pc.fetches(), pc.rows("gpt-new").len()), (1, 1));
 }
 
 #[gpui::test]

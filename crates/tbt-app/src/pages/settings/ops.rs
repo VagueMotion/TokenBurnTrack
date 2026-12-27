@@ -303,10 +303,16 @@ fn is_imported_exact(p: &ModelPrice) -> bool {
     p.source == PriceSource::Imported && !p.is_glob()
 }
 
-pub fn price_candidates(
+#[derive(Debug, Default)]
+pub struct Unpriced {
+    pub missing: Vec<UnpricedModel>,
+    pub priceable: Vec<UnpricedModel>,
+}
+
+pub fn sort_unpriced(
     prices: &[ModelPrice],
     unpriced: Vec<UnpricedModel>,
-) -> anyhow::Result<Vec<UnpricedModel>> {
+) -> anyhow::Result<Unpriced> {
     let always = prices
         .iter()
         .filter(|p| !is_imported_exact(p))
@@ -317,17 +323,29 @@ pub fn price_candidates(
         })
         .collect();
     let other_rows = PriceCatalog::load(always)?;
-    let matched = |m: &UnpricedModel| {
-        other_rows
+    let catalog = PriceCatalog::load(prices.to_vec())?;
+    let has_price = |catalog: &PriceCatalog, m: &UnpricedModel| {
+        catalog
             .price_for(&m.provider, &m.model, m.first_seen)
             .price()
             .is_some()
-            || imported_rows(prices, m).any(|p| p.effective_from <= m.first_seen)
     };
-    Ok(unpriced
-        .into_iter()
-        .filter(|m| litellm_covers(&m.provider) && !matched(m))
-        .collect())
+    let mut out = Unpriced::default();
+    for model in unpriced {
+        let earliest = imported_rows(prices, &model)
+            .map(|p| p.effective_from)
+            .min();
+        if has_price(&catalog, &model) {
+            out.priceable.push(model);
+        } else if litellm_covers(&model.provider) && !has_price(&other_rows, &model) {
+            match earliest {
+                None => out.missing.push(model),
+                Some(from) if from > model.first_seen => out.priceable.push(model),
+                Some(_) => {}
+            }
+        }
+    }
+    Ok(out)
 }
 
 fn imported_rows<'a>(
@@ -339,22 +357,22 @@ fn imported_rows<'a>(
     })
 }
 
-pub fn load_candidates(store: &Store) -> anyhow::Result<Vec<UnpricedModel>> {
-    price_candidates(&store.model_prices()?, store.unpriced_models()?)
+pub fn load_unpriced(store: &Store) -> anyhow::Result<Unpriced> {
+    sort_unpriced(&store.model_prices()?, store.unpriced_models()?)
 }
 
-pub fn backdate_unpriced(store: &mut Store) -> anyhow::Result<Outcome> {
+pub fn price_from_stored_rows(store: &mut Store) -> anyhow::Result<Outcome> {
     let prices = store.model_prices()?;
     let mut out = Outcome::default();
-    for model in price_candidates(&prices, store.unpriced_models()?)? {
-        let Some(earliest) = imported_rows(&prices, &model).min_by_key(|p| p.effective_from) else {
-            continue;
-        };
-        store.update_price(&ModelPrice {
-            effective_from: model.first_seen,
-            ..earliest.clone()
-        })?;
-        out.rows_written += 1;
+    for model in sort_unpriced(&prices, store.unpriced_models()?)?.priceable {
+        let earliest = imported_rows(&prices, &model).min_by_key(|p| p.effective_from);
+        if let Some(row) = earliest.filter(|p| p.effective_from > model.first_seen) {
+            store.update_price(&ModelPrice {
+                effective_from: model.first_seen,
+                ..row.clone()
+            })?;
+            out.rows_written += 1;
+        }
         out.add(recompute_unpriced(
             store,
             Some(&model.provider),
