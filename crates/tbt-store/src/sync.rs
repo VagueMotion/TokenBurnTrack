@@ -330,10 +330,6 @@ impl PullTx<'_> {
         ingest::session_is_local(&self.tx, harness.as_str(), ext_id)
     }
 
-    pub fn has_event(&self, harness: &HarnessId, dedup_key: &str) -> Result<bool> {
-        Ok(ingest::session_holding_dedup_key(&self.tx, harness.as_str(), dedup_key)?.is_some())
-    }
-
     pub fn upsert_session(&mut self, s: &SessionUpsert) -> Result<()> {
         match self.track_local(s.harness.as_str(), &s.ext_id)? {
             Some(id) => self.fill_local_session(id, s),

@@ -128,6 +128,7 @@ mod tests {
             check_for_updates: false,
             collect_while_closed: false,
             minimize_to_tray: true,
+            server_sync_interval_minutes: None,
         };
         let form = GeneralForm::from_config(&cfg);
         assert_eq!(form.sync_interval, "15");

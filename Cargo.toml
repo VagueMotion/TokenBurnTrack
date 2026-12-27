@@ -14,6 +14,7 @@ tbt-adapters = { path = "crates/tbt-adapters" }
 tbt-pricing = { path = "crates/tbt-pricing" }
 tbt-store = { path = "crates/tbt-store" }
 tbt-collector = { path = "crates/tbt-collector" }
+tbt-sync = { path = "crates/tbt-sync" }
 
 gpui = { package = "gpui-pre", version = "=0.3.14" }
 gpui-platform = { package = "gpui-pre-platform", version = "=0.3.14", features = ["wayland"] }
@@ -25,7 +26,8 @@ ruzstd = "0.9"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["raw_value"] }
 toml = "1.2"
-ureq = "3.5"
+ureq = "3.6"
+flate2 = "1.1"
 rust_decimal = { version = "1.43", features = ["serde-str"] }
 jiff = { version = "1", features = ["serde"] }
 directories = "6"

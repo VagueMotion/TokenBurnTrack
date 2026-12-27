@@ -228,8 +228,6 @@ fn pulled_records_are_not_pushed_and_count_in_rollups() {
                 .unwrap(),
             1
         );
-        assert!(tx.has_event(&CC, "k1").unwrap());
-        assert!(!tx.has_event(&ZED, "k1").unwrap());
         assert!(!tx.session_is_local(&CC, "s").unwrap());
         let s = SessionUpsert {
             project_path: Some("/other/p".into()),
