@@ -18,6 +18,8 @@ pub struct CollectorConfig {
     pub check_for_updates: bool,
     pub collect_while_closed: bool,
     pub minimize_to_tray: bool,
+    pub update_prices_daily: bool,
+    pub update_prices_for_new_models: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub server_sync_interval_minutes: Option<u32>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -35,6 +37,8 @@ impl Default for CollectorConfig {
             check_for_updates: true,
             collect_while_closed: false,
             minimize_to_tray: false,
+            update_prices_daily: false,
+            update_prices_for_new_models: false,
             server_sync_interval_minutes: None,
         }
     }
@@ -181,6 +185,8 @@ glob = "*.jsonl"
             check_for_updates: false,
             collect_while_closed: true,
             minimize_to_tray: true,
+            update_prices_daily: true,
+            update_prices_for_new_models: true,
             server_sync_interval_minutes: Some(30),
         };
         cfg.save(&path).unwrap();

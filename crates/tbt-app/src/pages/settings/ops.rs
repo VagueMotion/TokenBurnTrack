@@ -7,9 +7,9 @@ use anyhow::Context;
 use jiff::Timestamp;
 use tbt_collector::recompute::{RecomputeReport, recompute_for_price, recompute_unpriced};
 use tbt_collector::{CollectorLock, LockAttempt};
-use tbt_core::{Decimal, ModelPrice, PriceId};
-use tbt_pricing::{PriceCatalog, PriceChange};
-use tbt_store::Store;
+use tbt_core::{Decimal, ModelPrice, PriceId, PriceSource};
+use tbt_pricing::{PriceCatalog, PriceChange, litellm_covers};
+use tbt_store::{Store, UnpricedModel};
 
 use super::price_form::PricePlan;
 
@@ -244,27 +244,149 @@ pub fn apply_import(
     json: &str,
     now: Timestamp,
 ) -> anyhow::Result<ImportOutcome> {
+    import_where(store, json, now, |_| true)
+}
+
+pub fn import_models(
+    store: &mut Store,
+    json: &str,
+    now: Timestamp,
+    models: &[UnpricedModel],
+) -> anyhow::Result<ImportOutcome> {
+    import_where(store, json, now, |p| {
+        models
+            .iter()
+            .any(|m| m.provider == p.provider && m.model == p.model_pattern)
+    })
+}
+
+fn import_where(
+    store: &mut Store,
+    json: &str,
+    now: Timestamp,
+    wanted: impl Fn(&ModelPrice) -> bool,
+) -> anyhow::Result<ImportOutcome> {
     let catalog = PriceCatalog::load(store.model_prices()?)?;
-    let changes = catalog.import_litellm(json, now)?;
-    let mut out = ImportOutcome::default();
-    let mut touched = Vec::new();
-    for change in &changes {
+    let changes = catalog
+        .import_litellm(json, now)
+        .context("not a LiteLLM price list")?;
+    let selected = changes.iter().filter(|change| match change {
+        PriceChange::Close { id, .. } => catalog
+            .prices()
+            .iter()
+            .any(|p| p.id == Some(*id) && wanted(p)),
+        PriceChange::Open(p) => wanted(p),
+    });
+    let (mut close, mut open) = (Vec::new(), Vec::new());
+    for change in selected {
         match change {
-            PriceChange::Close { id, effective_to } => {
-                store.close_price(*id, *effective_to)?;
-                touched.push(*id);
-                out.closed += 1;
-            }
-            PriceChange::Open(p) => {
-                touched.push(store.insert_price(p)?);
-                out.opened += 1;
-            }
+            PriceChange::Close { id, effective_to } => close.push((*id, *effective_to)),
+            PriceChange::Open(p) => open.push((**p).clone()),
         }
     }
+    let opened = store.replace_prices(&close, &open)?;
+    let mut out = ImportOutcome {
+        closed: close.len(),
+        opened: opened.len(),
+        ..ImportOutcome::default()
+    };
+    let touched = close.iter().map(|(id, _)| *id).chain(opened);
     for id in touched {
         out.recompute.add(recompute_for_price(store, id)?);
     }
     out.recompute.rows_written = out.closed + out.opened;
+    Ok(out)
+}
+
+fn is_imported_exact(p: &ModelPrice) -> bool {
+    p.source == PriceSource::Imported && !p.is_glob()
+}
+
+#[derive(Debug, Default)]
+pub struct Unpriced {
+    pub missing: Vec<UnpricedModel>,
+    pub covered: Vec<UnpricedModel>,
+    pub backdatable: Vec<UnpricedModel>,
+}
+
+impl Unpriced {
+    pub fn has_stored_price(&self) -> bool {
+        !self.covered.is_empty() || !self.backdatable.is_empty()
+    }
+}
+
+pub fn sort_unpriced(
+    prices: &[ModelPrice],
+    unpriced: Vec<UnpricedModel>,
+) -> anyhow::Result<Unpriced> {
+    let always = prices
+        .iter()
+        .filter(|p| !is_imported_exact(p))
+        .map(|p| ModelPrice {
+            effective_from: Timestamp::MIN,
+            effective_to: None,
+            ..p.clone()
+        })
+        .collect();
+    let other_rows = PriceCatalog::load(always)?;
+    let catalog = PriceCatalog::load(prices.to_vec())?;
+    let has_price = |catalog: &PriceCatalog, m: &UnpricedModel| {
+        catalog
+            .price_for(&m.provider, &m.model, m.first_seen)
+            .price()
+            .is_some()
+    };
+    let mut out = Unpriced::default();
+    for model in unpriced {
+        let earliest = imported_rows(prices, &model)
+            .map(|p| p.effective_from)
+            .min();
+        if has_price(&catalog, &model) {
+            out.covered.push(model);
+        } else if litellm_covers(&model.provider) && !has_price(&other_rows, &model) {
+            match earliest {
+                None => out.missing.push(model),
+                Some(from) if from > model.first_seen => out.backdatable.push(model),
+                Some(_) => {}
+            }
+        }
+    }
+    Ok(out)
+}
+
+fn imported_rows<'a>(
+    prices: &'a [ModelPrice],
+    model: &'a UnpricedModel,
+) -> impl Iterator<Item = &'a ModelPrice> {
+    prices.iter().filter(move |p| {
+        is_imported_exact(p) && p.provider == model.provider && p.model_pattern == model.model
+    })
+}
+
+pub fn load_unpriced(store: &Store) -> anyhow::Result<Unpriced> {
+    sort_unpriced(&store.model_prices()?, store.unpriced_models()?)
+}
+
+pub fn price_from_stored_rows(store: &mut Store) -> anyhow::Result<Outcome> {
+    let prices = store.model_prices()?;
+    let mut out = Outcome::default();
+    let unpriced = sort_unpriced(&prices, store.unpriced_models()?)?;
+    for model in &unpriced.backdatable {
+        if let Some(row) = imported_rows(&prices, model).min_by_key(|p| p.effective_from) {
+            store.update_price(&ModelPrice {
+                effective_from: model.first_seen,
+                ..row.clone()
+            })?;
+            out.rows_written += 1;
+        }
+    }
+    for model in unpriced.covered.iter().chain(&unpriced.backdatable) {
+        out.add(recompute_unpriced(
+            store,
+            Some(&model.provider),
+            Some(&model.model),
+        )?);
+    }
     Ok(out)
 }
 
@@ -285,7 +407,6 @@ pub fn data_dir_of(db: &Path) -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tbt_core::PriceSource;
 
     const FIXTURE: &str = r#"{
         "sample_spec": {"litellm_provider": "openai", "mode": "chat"},

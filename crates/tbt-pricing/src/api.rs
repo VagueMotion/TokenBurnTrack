@@ -6,6 +6,7 @@ use tbt_core::{
 };
 
 use crate::litellm;
+pub use crate::litellm::litellm_covers;
 
 pub type Result<T, E = PricingError> = std::result::Result<T, E>;
 
@@ -156,7 +157,7 @@ fn compile_glob(pattern: &str) -> Result<GlobMatcher> {
         })
 }
 
-fn validate(p: &ModelPrice) -> Result<()> {
+pub(crate) fn validate(p: &ModelPrice) -> Result<()> {
     let invalid = |what: &str| {
         Err(PricingError::Invalid(format!(
             "{}/{}: {what}",

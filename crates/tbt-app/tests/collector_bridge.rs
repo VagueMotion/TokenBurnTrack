@@ -1,7 +1,8 @@
 mod common;
 
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use jiff::Timestamp;
 use tbt_adapters::ClaudeCodeAdapter;
@@ -133,6 +134,46 @@ fn held_lock_reports_daemon_busy_until_its_run_lands() {
 }
 
 #[test]
+fn an_ingest_waits_for_a_price_update_instead_of_reporting_busy() {
+    let sb = sandbox();
+    let gate = Arc::new(Mutex::new(()));
+    let core = Arc::new(SyncCore::new(collector(&sb.data_dir)).with_write_gate(gate.clone()));
+    let applying = gate.lock().unwrap();
+    let LockAttempt::Acquired(lock) = CollectorLock::try_acquire(&sb.data_dir).unwrap() else {
+        panic!("lock should be free");
+    };
+    let ingest = {
+        let core = core.clone();
+        std::thread::spawn(move || core.run(RunTrigger::Hourly))
+    };
+    while !core.is_running() {
+        std::thread::yield_now();
+    }
+    std::thread::sleep(Duration::from_millis(100));
+    assert!(!ingest.is_finished());
+    drop((lock, applying));
+    let result = ingest.join().unwrap();
+    assert!(matches!(result, SyncResult::Finished(_)), "{result:?}");
+}
+
+#[test]
+fn a_poisoned_gate_does_not_stop_the_ingest() {
+    let sb = sandbox();
+    let gate = Arc::new(Mutex::new(()));
+    let core = SyncCore::new(collector(&sb.data_dir)).with_write_gate(gate.clone());
+    std::thread::spawn(move || {
+        let _guard = gate.lock().unwrap();
+        panic!("poison the gate");
+    })
+    .join()
+    .unwrap_err();
+    assert!(matches!(
+        core.run(RunTrigger::Hourly),
+        SyncResult::Finished(_)
+    ));
+}
+
+#[test]
 fn collector_errors_become_status_text() {
     let dir = tempfile::tempdir().unwrap();
     let blocker = dir.path().join("not-a-dir");
@@ -212,7 +253,7 @@ dedup_key = "{{$.id}}"
     ))
     .unwrap();
 
-    let saved = Arc::new(std::sync::Mutex::new(CollectorConfig::default()));
+    let saved = Arc::new(Mutex::new(CollectorConfig::default()));
     let config = saved.clone();
     let core = SyncCore::new(collector(&sb.data_dir))
         .reloading_config(move || Ok(config.lock().unwrap().clone()));

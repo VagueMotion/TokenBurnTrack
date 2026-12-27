@@ -11,6 +11,8 @@ sync_interval_minutes = 60       # how often the app and a long-running daemon r
 check_for_updates = true         # app asks GitHub for the latest release at startup
 collect_while_closed = false     # Flatpak: last answer of the background portal, set by the app
 minimize_to_tray = false         # Linux: closing the window keeps the app running in the tray
+update_prices_daily = false      # app downloads and applies the LiteLLM prices once a day
+update_prices_for_new_models = false # the same when a model has no price, only for that model
 # server_sync_interval_minutes = 30 # sync server (see sync.md): 5 to 1440; omitted = with each collection
 
 [[generic_jsonl]]
@@ -104,5 +106,18 @@ grid, and on *Sync now*. Set `TBT_WATCH=1` to also read them shortly after they 
 Prices come from the bundled table (`assets/prices.toml`), an optional LiteLLM import
 and your own overrides. Calls to models without a price count as $0; those models are
 listed under *Settings → Prices* so you can add a price.
+
+Two options in *Settings → Prices* download the LiteLLM price list and apply it without a
+preview. Both are off by default and work only while the app is open:
+
+- **Update all prices once a day** (`update_prices_daily`) keeps prices current. LiteLLM's
+  prices then replace the bundled ones for new calls. Your own overrides still win, and
+  past calls that already have a cost keep it.
+- **Get prices when a new model has none** (`update_prices_for_new_models`) adds prices only
+  for models without one. Past calls of that model are priced too, at the current price.
+  This covers models from Anthropic, OpenAI, Google, DeepSeek, xAI and Mistral that match no
+  existing price row; local models never cause a download.
+  If LiteLLM doesn't list the model yet, the app looks again once a day while you use it.
+  Later price changes are not picked up; turn on the daily update for that.
 
 To combine the usage of several PCs, see [sync.md](sync.md).

@@ -28,6 +28,7 @@ use crate::background::Started;
 use crate::data::{self, DataSource};
 use crate::export::{self, Dataset, Format};
 use crate::pages::harnesses::HarnessesPage;
+use crate::price_updates::PriceUpdates;
 use crate::server_sync::{Connected, ServerSync};
 use crate::ui;
 
@@ -120,6 +121,7 @@ pub struct SettingsPage {
     app_state: Entity<AppState>,
     data: Arc<dyn DataSource>,
     server_sync: Entity<ServerSync>,
+    price_updates: Entity<PriceUpdates>,
     tab: Tab,
     notice: Option<Notice>,
     busy: bool,
@@ -176,6 +178,7 @@ impl SettingsPage {
         app_state: Entity<AppState>,
         data: Arc<dyn DataSource>,
         server_sync: Entity<ServerSync>,
+        price_updates: Entity<PriceUpdates>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -240,6 +243,7 @@ impl SettingsPage {
 
         let subscriptions = vec![
             cx.observe(&server_sync, |_, _, cx| cx.notify()),
+            cx.observe(&price_updates, |_, _, cx| cx.notify()),
             cx.subscribe_in(
                 &server_sync,
                 window,
@@ -261,6 +265,7 @@ impl SettingsPage {
             app_state,
             data,
             server_sync,
+            price_updates,
             tab: Tab::ALL[0],
             notice: None,
             busy: false,
@@ -568,6 +573,25 @@ impl SettingsPage {
             },
             cx,
         );
+    }
+
+    fn set_auto_prices(&mut self, set: impl FnOnce(&mut CollectorConfig), cx: &mut Context<Self>) {
+        let Some(path) = self.config.path.clone() else {
+            self.error("No config file location is known for this platform.", cx);
+            return;
+        };
+        let saved = CollectorConfig::load(&path).and_then(|mut cfg| {
+            set(&mut cfg);
+            cfg.save(&path).map(|()| cfg)
+        });
+        match saved {
+            Ok(cfg) => {
+                self.config.loaded = Ok(cfg);
+                self.price_updates.update(cx, |p, cx| p.check_now(cx));
+                cx.notify();
+            }
+            Err(e) => self.error(format!("Could not save the setting: {e}"), cx),
+        }
     }
 
     fn save_general(&mut self, cx: &mut Context<Self>) {

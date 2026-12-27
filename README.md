@@ -205,6 +205,8 @@ Everything stays on your machine unless you connect a sync server. The data dire
   login (a token, never the password) and the fingerprint of the certificate you trusted, and
   a lock so only one synchronization runs;
 - `window_state.json` and `ui_state.json`: the remembered window and view;
+- `price_updates.json`: when prices were last updated automatically, and which models still
+  had no price then;
 - `logs/`: daily-rotated daemon logs (30 days kept).
 
 Message content depends on the `privacy` setting:
@@ -220,7 +222,8 @@ The app makes three kinds of request:
 - At startup it asks GitHub for the latest release to tell you about a new version. Turn
   this off in *Settings → General* or with `check_for_updates = false`.
 - The optional LiteLLM price import downloads the public price list when you click it in
-  Settings.
+  *Settings → Prices*. Two options there, both off by default, also download it while the app
+  is open: once a day, or when a model has no price.
 - If you connect a sync server in *Settings → Synchronization*, the app exchanges usage
   data with that server. Without one, no usage data is sent anywhere.
 

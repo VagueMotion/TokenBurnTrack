@@ -603,10 +603,12 @@ impl SettingsPage {
         let mut card = ui::card("Import prices from LiteLLM", cx)
             .child(ui::muted_text(
                 "Downloads model_prices_and_context_window.json from the LiteLLM repository \
-                 only when you click. Changed prices close the current imported row now and \
-                 open a new one, so past usage keeps its cost. User and bundled rows are never touched.",
+                 when you click, or automatically with the options below. Changed prices close the \
+                 current imported row now and open a new one, so past usage keeps its cost. \
+                 User and bundled rows are never touched.",
                 cx,
             ))
+            .child(self.render_auto_prices(cx))
             .child(
                 h_flex()
                     .gap_2()
@@ -694,6 +696,63 @@ impl SettingsPage {
                 );
         }
         card.into_any_element()
+    }
+
+    fn render_auto_prices(&self, cx: &mut Context<Self>) -> AnyElement {
+        let config = self.config.loaded.as_ref().ok();
+        let disabled = !self.editable();
+        let error = self.price_updates.read(cx).error().map(str::to_owned);
+        let danger = cx.theme().danger;
+        v_flex()
+            .gap_2()
+            .child(
+                div().debug_selector(|| "auto-prices-daily".into()).child(
+                    Checkbox::new("auto-prices-daily")
+                        .checked(config.is_some_and(|c| c.update_prices_daily))
+                        .disabled(disabled)
+                        .label("Update all prices once a day")
+                        .on_click(cx.listener(|this, checked: &bool, _, cx| {
+                            let on = *checked;
+                            this.set_auto_prices(|c| c.update_prices_daily = on, cx);
+                        })),
+                ),
+            )
+            .child(ui::muted_text(
+                "Imports every LiteLLM price without a preview. Imported prices are used \
+                 instead of the bundled ones.",
+                cx,
+            ))
+            .child(
+                div()
+                    .debug_selector(|| "auto-prices-new-models".into())
+                    .child(
+                        Checkbox::new("auto-prices-new-models")
+                            .checked(config.is_some_and(|c| c.update_prices_for_new_models))
+                            .disabled(disabled)
+                            .label("Get prices when a new model has none")
+                            .on_click(cx.listener(|this, checked: &bool, _, cx| {
+                                let on = *checked;
+                                this.set_auto_prices(|c| c.update_prices_for_new_models = on, cx);
+                            })),
+                    ),
+            )
+            .child(ui::muted_text(
+                "Imports only the models without a price. Their past calls are priced too, \
+                 at today's price.",
+                cx,
+            ))
+            .child(ui::muted_text(
+                "Automatic updates run only while the app is open.",
+                cx,
+            ))
+            .children(error.map(|e| {
+                div()
+                    .debug_selector(|| "auto-prices-error".into())
+                    .text_sm()
+                    .text_color(danger)
+                    .child(e)
+            }))
+            .into_any_element()
     }
 
     fn render_general(&self, cx: &mut Context<Self>) -> AnyElement {
