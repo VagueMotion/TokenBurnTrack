@@ -82,6 +82,40 @@ struct Verifier {
     trusted: Option<String>,
 }
 
+impl Verifier {
+    fn publicly_issued(
+        &self,
+        error: &rustls::Error,
+        end_entity: &CertificateDer<'_>,
+        intermediates: &[CertificateDer<'_>],
+        server_name: &ServerName<'_>,
+    ) -> bool {
+        let valid_at = match error {
+            rustls::Error::InvalidCertificate(CertificateError::ExpiredContext {
+                not_after,
+                ..
+            }) => *not_after,
+            rustls::Error::InvalidCertificate(CertificateError::NotValidYetContext {
+                not_before,
+                ..
+            }) => *not_before,
+            e => return wrong_name(e),
+        };
+        self.public
+            .verify_server_cert(end_entity, intermediates, server_name, &[], valid_at)
+            .map_or_else(|e| wrong_name(&e), |_| true)
+    }
+}
+
+fn wrong_name(error: &rustls::Error) -> bool {
+    matches!(
+        error,
+        rustls::Error::InvalidCertificate(
+            CertificateError::NotValidForName | CertificateError::NotValidForNameContext { .. }
+        )
+    )
+}
+
 impl ServerCertVerifier for Verifier {
     fn verify_server_cert(
         &self,
@@ -93,15 +127,16 @@ impl ServerCertVerifier for Verifier {
     ) -> Result<ServerCertVerified, rustls::Error> {
         self.public
             .verify_server_cert(end_entity, intermediates, server_name, ocsp_response, now)
-            .or_else(|_| {
+            .or_else(|e| {
                 let found = fingerprint(end_entity);
-                match self.trusted.as_ref() == Some(&found) {
-                    true => Ok(ServerCertVerified::assertion()),
-                    false => {
-                        let error = OtherError(Arc::new(Untrusted(found)));
-                        Err(CertificateError::Other(error).into())
-                    }
+                if self.trusted.as_ref() == Some(&found) {
+                    return Ok(ServerCertVerified::assertion());
                 }
+                if self.publicly_issued(&e, end_entity, intermediates, server_name) {
+                    return Err(e);
+                }
+                let error = OtherError(Arc::new(Untrusted(found)));
+                Err(CertificateError::Other(error).into())
             })
     }
 
@@ -258,6 +293,60 @@ mod tests {
         let (error, _) = error_through("https");
         assert_eq!(untrusted(&error), None);
         assert!(error.to_string().contains("invalid peer certificate"));
+    }
+
+    #[test]
+    fn a_public_certificate_keeps_its_real_error() {
+        let ca_key = rcgen::KeyPair::generate().unwrap();
+        let mut ca = rcgen::CertificateParams::new([]).unwrap();
+        ca.is_ca = rcgen::IsCa::Ca(rcgen::BasicConstraints::Unconstrained);
+        let mut roots = RootCertStore::empty();
+        roots
+            .add(ca.self_signed(&ca_key).unwrap().der().clone())
+            .unwrap();
+        let provider = Arc::new(aws_lc_rs::default_provider());
+        let mut verifier = Verifier {
+            public: WebPkiServerVerifier::builder_with_provider(Arc::new(roots), provider)
+                .build()
+                .unwrap(),
+            trusted: None,
+        };
+        let ca = rcgen::Issuer::new(ca, ca_key);
+        let key = rcgen::KeyPair::generate().unwrap();
+        let mut params = rcgen::CertificateParams::new(["sync.test".to_owned()]).unwrap();
+        params.not_before = rcgen::date_time_ymd(2020, 1, 1);
+        params.not_after = rcgen::date_time_ymd(2021, 1, 1);
+        let public = params.signed_by(&key, &ca).unwrap().der().clone();
+        let own = params.self_signed(&key).unwrap().der().clone();
+        let check = |verifier: &Verifier, certificate: &CertificateDer<'_>, name, year: u64| {
+            let name = ServerName::try_from(name).unwrap();
+            let now = std::time::Duration::from_secs((year - 1970) * 31_557_600 + 15_000_000);
+            verifier
+                .verify_server_cert(
+                    certificate,
+                    &[],
+                    &name,
+                    &[],
+                    UnixTime::since_unix_epoch(now),
+                )
+                .map(drop)
+                .map_err(|e| (e.to_string(), untrusted(&std::io::Error::other(e).into())))
+        };
+        assert_eq!(check(&verifier, &public, "sync.test", 2020), Ok(()));
+        for (name, year, want) in [
+            ("sync.test", 2025, "expired"),
+            ("sync.test", 2015, "not valid yet"),
+            ("other.test", 2020, "not valid for name"),
+            ("other.test", 2025, "expired"),
+        ] {
+            let (error, offered) = check(&verifier, &public, name, year).unwrap_err();
+            assert!(error.contains(want), "{error}");
+            assert_eq!(offered, None);
+            let (_, offered) = check(&verifier, &own, name, year).unwrap_err();
+            assert_eq!(offered, Some(fingerprint(&own)));
+        }
+        verifier.trusted = Some(fingerprint(&public));
+        assert_eq!(check(&verifier, &public, "sync.test", 2025), Ok(()));
     }
 
     #[test]

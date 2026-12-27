@@ -252,6 +252,7 @@ impl SettingsPage {
 
     fn render_untrusted(&self, disabled: bool, cx: &mut Context<Self>) -> Option<AnyElement> {
         let fingerprint = self.offered_fingerprint(cx)?;
+        let changed = self.server_sync.read(cx).untrusted()?.changed;
         let (first, second) = fingerprint.split_at(fingerprint.len().div_ceil(2));
         let block = v_flex()
             .debug_selector(|| "sync-untrusted".into())
@@ -260,6 +261,12 @@ impl SettingsPage {
             .child(div().text_color(cx.theme().danger).child(
                 "This PC does not know the server's certificate. Your username and password were not sent.",
             ))
+            .children(changed.then(|| {
+                div()
+                    .debug_selector(|| "sync-untrusted-changed".into())
+                    .text_color(cx.theme().danger)
+                    .child("The server now shows a different certificate than the one you just trusted. Someone may be intercepting the connection.")
+            }))
             .child("Compare this SHA-256 fingerprint with the one in the server's log:")
             .child(
                 v_flex()

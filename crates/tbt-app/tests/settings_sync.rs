@@ -289,8 +289,17 @@ fn an_unknown_certificate_must_be_trusted_first(cx: &mut TestAppContext) {
     assert!(offered(&mut cx));
     assert_eq!(*connections.lock().unwrap(), 2);
 
+    let changed = |cx: &mut VisualTestContext| cx.debug_bounds("sync-untrusted-changed").is_some();
+    assert!(!changed(&mut cx));
+    sync.update(&mut cx, |s, cx| {
+        let [url, username, password, device] = [&url, "me", PASSWORD, "pc"].map(str::to_owned);
+        s.connect(url, username, password, device, Some("AA".into()), cx);
+    });
+    draw(&mut cx);
+    assert!(offered(&mut cx) && changed(&mut cx));
+
     click(&mut cx, "sync-trust");
-    assert_eq!(*connections.lock().unwrap(), 3);
+    assert_eq!(*connections.lock().unwrap(), 4);
     assert!(!offered(&mut cx));
     assert!(errors(&sync, &mut cx)[0].contains("invalid peer certificate"));
     assert!(!sync.read_with(&cx, |s, _| s.connected()));
