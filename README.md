@@ -201,8 +201,9 @@ Everything stays on your machine unless you connect a sync server. The data dire
 - `collector.lock`: the lock shared by the app and the daemon;
 - `daemon.lock`: held by a long-running `tbt-daemon`, so only one runs per data
   directory;
-- `sync_account.json` and `sync.lock`: only if you use a sync server, its address and your
-  login (a token, never the password), and a lock so only one synchronization runs;
+- `sync_account.json` and `sync.lock`: only if you use a sync server, its address, your
+  login (a token, never the password) and the fingerprint of the certificate you trusted, and
+  a lock so only one synchronization runs;
 - `window_state.json` and `ui_state.json`: the remembered window and view;
 - `logs/`: daily-rotated daemon logs (30 days kept).
 

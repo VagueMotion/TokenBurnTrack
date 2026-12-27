@@ -1,11 +1,16 @@
 use std::collections::{BTreeMap, HashMap};
 use std::io::{BufRead, BufReader, Read, Write};
-use std::net::{TcpListener, TcpStream};
+use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 
+use rustls::crypto::aws_lc_rs;
+use rustls::pki_types::{CertificateDer, PrivateKeyDer};
+use rustls::sign::{CertifiedKey, SingleCertAndKey};
+use rustls::{ServerConfig, ServerConnection, StreamOwned, SupportedProtocolVersion};
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use tbt_core::{
     HarnessId, MessageRecord, MessageRole, Micros, ModelPrice, PriceId, PriceSource, PricedEvent,
     PrivacyLevel, SessionUpsert, Timestamp, UsageEvent,
@@ -72,6 +77,7 @@ pub struct State {
     pub setup_required: bool,
     pub log: Vec<Request>,
     hook: Option<Hook>,
+    tls: Option<Arc<ServerConfig>>,
 }
 
 impl State {
@@ -279,6 +285,36 @@ fn time(v: &Value) -> Timestamp {
     ts(v.as_str().unwrap())
 }
 
+pub struct Certificate {
+    der: CertificateDer<'static>,
+    key: PrivateKeyDer<'static>,
+    pub fingerprint: String,
+}
+
+impl Certificate {
+    pub fn expired() -> Certificate {
+        let mut params = rcgen::CertificateParams::new(["other.test".to_owned()]).unwrap();
+        params.not_before = rcgen::date_time_ymd(2000, 1, 1);
+        params.not_after = rcgen::date_time_ymd(2001, 1, 1);
+        let key = rcgen::KeyPair::generate().unwrap();
+        let der = params.self_signed(&key).unwrap().der().clone();
+        let pairs: Vec<_> = Sha256::digest(&der)
+            .iter()
+            .map(|b| format!("{b:02X}"))
+            .collect();
+        Certificate {
+            der,
+            key: key.serialize_der().try_into().unwrap(),
+            fingerprint: pairs.join(":"),
+        }
+    }
+
+    pub fn with_key_of(mut self, other: Certificate) -> Certificate {
+        self.key = other.key;
+        self
+    }
+}
+
 pub struct Server {
     pub url: String,
     state: Arc<Mutex<State>>,
@@ -286,8 +322,37 @@ pub struct Server {
 
 impl Server {
     pub fn start() -> Server {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let url = format!("http://{}", listener.local_addr().unwrap());
+        Server::listen("http", "127.0.0.1")
+    }
+
+    pub fn start_tls(host: &str, certificate: &Certificate) -> Server {
+        let server = Server::listen("https", host);
+        server.use_certificate(certificate, rustls::ALL_VERSIONS);
+        server
+    }
+
+    pub fn use_certificate(
+        &self,
+        certificate: &Certificate,
+        versions: &[&'static SupportedProtocolVersion],
+    ) {
+        let provider = aws_lc_rs::default_provider();
+        let key = provider
+            .key_provider
+            .load_private_key(certificate.key.clone_key())
+            .unwrap();
+        let certified = CertifiedKey::new(vec![certificate.der.clone()], key);
+        let config = ServerConfig::builder_with_provider(Arc::new(provider))
+            .with_protocol_versions(versions)
+            .unwrap()
+            .with_no_client_auth()
+            .with_cert_resolver(Arc::new(SingleCertAndKey::from(certified)));
+        self.with(|s| s.tls = Some(Arc::new(config)));
+    }
+
+    fn listen(scheme: &str, host: &str) -> Server {
+        let listener = TcpListener::bind(format!("{host}:0")).unwrap();
+        let url = format!("{scheme}://{}", listener.local_addr().unwrap());
         let state = Arc::new(Mutex::new(State {
             server_id: "one".into(),
             protocol: 2,
@@ -296,7 +361,15 @@ impl Server {
         let shared = Arc::clone(&state);
         std::thread::spawn(move || {
             for stream in listener.incoming() {
-                let _ = answer(stream.unwrap(), &shared);
+                let stream = stream.unwrap();
+                let tls = shared.lock().unwrap().tls.clone();
+                let _ = match tls {
+                    Some(tls) => {
+                        let conn = ServerConnection::new(tls).unwrap();
+                        answer(StreamOwned::new(conn, stream), &shared)
+                    }
+                    None => answer(stream, &shared),
+                };
             }
         });
         Server { url, state }
@@ -332,13 +405,13 @@ impl Server {
 
     pub fn pc(&self, name: &str) -> Pc {
         let pc = Pc::new();
-        connect(pc.data(), &self.url, "me", PASSWORD, name).unwrap();
+        connect(pc.data(), &self.url, "me", PASSWORD, name, None).unwrap();
         pc
     }
 }
 
-fn answer(stream: TcpStream, state: &Mutex<State>) -> std::io::Result<()> {
-    let mut reader = BufReader::new(stream.try_clone()?);
+fn answer(stream: impl Read + Write, state: &Mutex<State>) -> std::io::Result<()> {
+    let mut reader = BufReader::new(stream);
     let mut line = String::new();
     reader.read_line(&mut line)?;
     let target = line.split(' ').nth(1).unwrap_or("/").to_owned();
@@ -402,7 +475,7 @@ fn answer(stream: TcpStream, state: &Mutex<State>) -> std::io::Result<()> {
         header => format!("{header}\r\n"),
     };
     write!(
-        &stream,
+        reader.get_mut(),
         "HTTP/1.1 {status} X\r\n{header}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
         body.len()
     )

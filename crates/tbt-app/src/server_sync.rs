@@ -7,7 +7,7 @@ use gpui::{Context, Entity, EventEmitter, Subscription, Task};
 use jiff::{SignedDuration, Timestamp};
 use tbt_collector::{CollectorConfig, ConfigError};
 use tbt_core::PrivacyLevel;
-use tbt_sync::{Account, Counts, SyncOutcome};
+use tbt_sync::{Account, Counts, SyncError, SyncOutcome};
 
 use crate::app_state::{AppState, AppStateEvent};
 use crate::collector_bridge::{Collected, CollectorBridge};
@@ -23,6 +23,11 @@ pub enum Activity {
 }
 
 pub struct Connected;
+
+pub struct UntrustedServer {
+    pub url: String,
+    pub fingerprint: String,
+}
 
 pub fn load_config(path: Option<&Path>) -> Result<CollectorConfig, ConfigError> {
     path.map_or_else(|| Ok(CollectorConfig::default()), CollectorConfig::load)
@@ -81,6 +86,7 @@ pub struct ServerSync {
     error: Option<String>,
     config_error: Option<String>,
     account_error: Option<String>,
+    untrusted: Option<UntrustedServer>,
     activity: Option<Activity>,
     schedule: Schedule,
     cancel: Arc<AtomicBool>,
@@ -117,6 +123,7 @@ impl ServerSync {
             error: None,
             config_error: None,
             account_error: None,
+            untrusted: None,
             activity: None,
             schedule: Schedule::default(),
             cancel: Arc::default(),
@@ -163,6 +170,10 @@ impl ServerSync {
         [&self.error, &self.config_error, &self.account_error]
             .into_iter()
             .flatten()
+    }
+
+    pub fn untrusted(&self) -> Option<&UntrustedServer> {
+        self.untrusted.as_ref()
     }
 
     fn spawn_ticker(dir: PathBuf, cx: &mut Context<Self>) -> Task<()> {
@@ -329,11 +340,13 @@ impl ServerSync {
         username: String,
         password: String,
         device: String,
+        trusted: Option<String>,
         cx: &mut Context<Self>,
     ) {
         let Some(dir) = self.data_dir.clone().filter(|_| !self.schedule.running) else {
             return;
         };
+        self.untrusted = None;
         if username.trim().is_empty() || password.is_empty() {
             self.error = Some("Enter the username and the password.".to_owned());
             cx.notify();
@@ -345,7 +358,11 @@ impl ServerSync {
         self._job = cx.spawn(async move |this, cx| {
             let result = cx
                 .background_executor()
-                .spawn(async move { tbt_sync::connect(&dir, &url, &username, &password, &device) })
+                .spawn(async move {
+                    let trusted = trusted.as_deref();
+                    tbt_sync::connect(&dir, &url, &username, &password, &device, trusted)
+                        .map_err(|e| (e, url))
+                })
                 .await;
             this.update(cx, |s, cx| {
                 s.finish(cx);
@@ -354,7 +371,10 @@ impl ServerSync {
                         cx.emit(Connected);
                         s.sync_now(false, cx);
                     }
-                    Err(e) => s.error = Some(e.to_string()),
+                    Err((SyncError::UntrustedCertificate { fingerprint }, url)) => {
+                        s.untrusted = Some(UntrustedServer { url, fingerprint });
+                    }
+                    Err((e, _)) => s.error = Some(e.to_string()),
                 }
             })
             .ok();

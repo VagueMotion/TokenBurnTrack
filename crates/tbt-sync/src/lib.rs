@@ -2,6 +2,7 @@ mod account;
 mod client;
 mod error;
 mod run;
+mod tls;
 mod wire;
 
 pub use account::{Account, connect, default_device_name, disconnect};

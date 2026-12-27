@@ -18,6 +18,8 @@ pub struct Account {
     pub device: String,
     #[serde(default)]
     pub token: Option<String>,
+    #[serde(default)]
+    pub certificate: Option<String>,
 }
 
 impl fmt::Debug for Account {
@@ -27,6 +29,7 @@ impl fmt::Debug for Account {
             .field("username", &self.username)
             .field("device", &self.device)
             .field("connected", &self.connected())
+            .field("certificate", &self.certificate)
             .finish()
     }
 }
@@ -96,6 +99,7 @@ pub fn connect(
     username: &str,
     password: &str,
     device: &str,
+    trusted: Option<&str>,
 ) -> Result<Account, SyncError> {
     let url = normalize_url(url)?;
     let device = device.trim();
@@ -104,7 +108,7 @@ pub fn connect(
     {
         return Err(SyncError::InvalidDevice);
     }
-    let client = Client::new(&url, "");
+    let client = Client::new(&url, "", trusted);
     if client.compatible_info()?.setup_required {
         return Err(SyncError::SetupRequired);
     }
@@ -115,6 +119,7 @@ pub fn connect(
         username: username.to_owned(),
         device: device.to_owned(),
         token: Some(token),
+        certificate: trusted.map(str::to_owned),
     };
     account.save(data_dir)?;
     Ok(account)
@@ -124,15 +129,15 @@ pub fn disconnect(data_dir: &Path) -> Result<bool, SyncError> {
     let Some(Account {
         url,
         token: Some(token),
+        certificate,
         ..
     }) = Account::load(data_dir)?
     else {
         return Ok(true);
     };
-    let ended = matches!(
-        Client::new(&url, &token).logout(),
-        Ok(()) | Err(SyncError::Unauthorized)
-    );
+    let client = Client::new(&url, &token, certificate.as_deref());
+    let ended =
+        client.info().is_ok() && matches!(client.logout(), Ok(()) | Err(SyncError::Unauthorized));
     remove_token(data_dir, &token)?;
     Ok(ended)
 }
@@ -173,7 +178,20 @@ mod tests {
             username: "me".into(),
             device: "laptop".into(),
             token: Some("tbts_secret".into()),
+            certificate: None,
         }
+    }
+
+    #[test]
+    fn a_file_without_a_certificate_loads() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join(ACCOUNT_FILE),
+            r#"{"url": "https://example.com", "username": "me", "device": "laptop",
+                "token": "tbts_secret"}"#,
+        )
+        .unwrap();
+        assert_eq!(Account::load(dir.path()), Ok(Some(account())));
     }
 
     #[test]

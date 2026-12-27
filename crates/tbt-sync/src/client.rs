@@ -7,9 +7,11 @@ use flate2::write::GzEncoder;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use ureq::http::{HeaderMap, Response, Uri, header};
+use ureq::unversioned::resolver::DefaultResolver;
 use ureq::{Agent, Body};
 
 use crate::error::SyncError;
+use crate::tls;
 use crate::wire::Page;
 
 pub(crate) const PROTOCOL: u32 = 2;
@@ -87,23 +89,23 @@ pub(crate) struct Client {
 }
 
 impl Client {
-    pub fn new(base: &str, token: &str) -> Client {
-        let agent = Agent::config_builder()
+    pub fn new(base: &str, token: &str, trusted: Option<&str>) -> Client {
+        let config = Agent::config_builder()
             .timeout_connect(Some(CONNECT_TIMEOUT))
             .timeout_global(Some(REQUEST_TIMEOUT))
             .http_status_as_error(false)
             .max_redirects(0)
             .max_redirects_will_error(false)
-            .build()
-            .into();
+            .build();
+        let connector = tls::connector(base, trusted);
         Client {
-            agent,
+            agent: Agent::with_parts(config, connector, DefaultResolver::default()),
             base: base.to_owned(),
             token: token.to_owned(),
         }
     }
 
-    fn info(&self) -> Result<Info, SyncError> {
+    pub fn info(&self) -> Result<Info, SyncError> {
         let answer = self.agent.get(self.url(Call::Info)).call();
         parse(&self.read(Call::Info, answer, "")?)
     }
@@ -277,6 +279,9 @@ fn refusal(
 }
 
 fn transport_error(e: ureq::Error) -> SyncError {
+    if let Some(fingerprint) = tls::untrusted(&e) {
+        return SyncError::UntrustedCertificate { fingerprint };
+    }
     match e {
         ureq::Error::BodyExceedsLimit(_)
         | ureq::Error::Protocol(_)
