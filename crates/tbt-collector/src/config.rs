@@ -18,6 +18,8 @@ pub struct CollectorConfig {
     pub check_for_updates: bool,
     pub collect_while_closed: bool,
     pub minimize_to_tray: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub server_sync_interval_minutes: Option<u32>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub generic_jsonl: Vec<toml::Value>,
 }
@@ -33,6 +35,7 @@ impl Default for CollectorConfig {
             check_for_updates: true,
             collect_while_closed: false,
             minimize_to_tray: false,
+            server_sync_interval_minutes: None,
         }
     }
 }
@@ -178,6 +181,7 @@ glob = "*.jsonl"
             check_for_updates: false,
             collect_while_closed: true,
             minimize_to_tray: true,
+            server_sync_interval_minutes: Some(30),
         };
         cfg.save(&path).unwrap();
         assert_eq!(CollectorConfig::load(&path).unwrap(), cfg);
@@ -186,6 +190,7 @@ glob = "*.jsonl"
         CollectorConfig::default().save(&path).unwrap();
         let text = std::fs::read_to_string(&path).unwrap();
         assert!(!text.contains("generic_jsonl") && !text.contains("data_dir"));
+        assert!(!text.contains("server_sync_interval_minutes"));
         assert_eq!(
             CollectorConfig::load(&path).unwrap(),
             CollectorConfig::default()

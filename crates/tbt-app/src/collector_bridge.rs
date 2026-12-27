@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
-use gpui::{AsyncApp, Context, Entity, Subscription, Task, WeakEntity};
+use gpui::{AsyncApp, Context, Entity, EventEmitter, Subscription, Task, WeakEntity};
 use jiff::{SignedDuration, Timestamp};
 use notify::event::{EventKind, ModifyKind};
 use notify::{RecommendedWatcher, RecursiveMode, Watcher};
@@ -18,6 +18,7 @@ pub use tbt_collector::RunTrigger;
 
 use crate::app_state::{AppState, AppStateEvent, HarnessOption, LastSync};
 use crate::data::DataSource;
+use crate::server_sync::load_config;
 
 pub const WATCH_ENV: &str = "TBT_WATCH";
 pub const STATUS_REFRESH: Duration = Duration::from_secs(30);
@@ -320,6 +321,10 @@ type Refreshed = (
     tbt_store::Result<Vec<IngestRunSummary>>,
 );
 
+pub struct Collected;
+
+impl EventEmitter<Collected> for CollectorBridge {}
+
 pub struct CollectorBridge {
     core: Option<Arc<SyncCore>>,
     app_state: Entity<AppState>,
@@ -337,13 +342,14 @@ impl CollectorBridge {
         source: SyncSource,
         app_state: Entity<AppState>,
         data: Arc<dyn DataSource>,
+        config_path: Option<PathBuf>,
         cx: &mut Context<Self>,
     ) -> CollectorBridge {
         let (core, unavailable) = match source {
             SyncSource::Collector(c) => (
-                Some(Arc::new(
-                    SyncCore::new(c).reloading_config(CollectorConfig::load_default),
-                )),
+                Some(Arc::new(SyncCore::new(c).reloading_config(move || {
+                    load_config(config_path.as_deref())
+                }))),
                 None,
             ),
             SyncSource::Unavailable(msg) => (None, Some(msg)),
@@ -469,9 +475,13 @@ impl CollectorBridge {
             cx.notify();
         });
         match result {
-            SyncResult::Finished(_) => self.daemon_task = None,
+            SyncResult::Finished(_) => {
+                self.daemon_task = None;
+                cx.emit(Collected);
+            }
             SyncResult::Busy => self.wait_for_daemon(cx),
-            SyncResult::Failed(_) | SyncResult::Skipped => {}
+            SyncResult::Failed(_) => cx.emit(Collected),
+            SyncResult::Skipped => {}
         }
     }
 
@@ -498,6 +508,7 @@ impl CollectorBridge {
                     cx.emit(AppStateEvent::DataChanged);
                     cx.notify();
                 });
+                cx.emit(Collected);
             })
             .ok();
         }));

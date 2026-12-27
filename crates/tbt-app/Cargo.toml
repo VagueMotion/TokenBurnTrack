@@ -12,6 +12,7 @@ tbt-core.workspace = true
 tbt-store.workspace = true
 tbt-pricing.workspace = true
 tbt-collector.workspace = true
+tbt-sync.workspace = true
 crossbeam-channel.workspace = true
 notify.workspace = true
 serde.workspace = true

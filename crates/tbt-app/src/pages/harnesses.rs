@@ -16,7 +16,7 @@ use gpui_component::{
 };
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
-use tbt_collector::{CollectorConfig, builtin_adapters};
+use tbt_collector::builtin_adapters;
 use tbt_core::{HarnessId, ParseWarning};
 use tbt_store::{HarnessConfig, HarnessStatus, IngestRunSummary, Store, StoreError};
 
@@ -25,6 +25,7 @@ use crate::app_state::{AppState, AppStateEvent, relative_time};
 use crate::charts::format::{fmt_count, fmt_duration};
 use crate::data::{self, DataSource};
 use crate::palette::harness_color;
+use crate::server_sync::load_config;
 use crate::ui::{self, Col};
 
 const RUN_LIMIT: usize = 20;
@@ -32,8 +33,8 @@ const READ_ONLY_TIP: &str = "Mock data is read-only; start the app with a data d
 const SAVED_NOTICE: &str = "Saved. The change takes effect on the next sync.";
 const COPY_TIP: &str = "Click to copy all warnings and errors";
 
-pub fn default_roots() -> HashMap<HarnessId, Vec<PathBuf>> {
-    let config = CollectorConfig::load_default().unwrap_or_default();
+pub fn default_roots(config_path: Option<&Path>) -> HashMap<HarnessId, Vec<PathBuf>> {
+    let config = load_config(config_path).unwrap_or_default();
     builtin_adapters(&config)
         .iter()
         .map(|a| (a.id(), a.default_roots()))
@@ -177,8 +178,11 @@ pub struct HarnessesData {
 }
 
 impl HarnessesData {
-    pub fn load(data: &dyn DataSource) -> anyhow::Result<HarnessesData> {
-        let defaults = default_roots();
+    pub fn load(
+        data: &dyn DataSource,
+        config_path: Option<&Path>,
+    ) -> anyhow::Result<HarnessesData> {
+        let defaults = default_roots(config_path);
         let cards = data
             .harness_status()?
             .into_iter()
@@ -221,6 +225,7 @@ struct Notice {
 pub struct HarnessesPage {
     app_state: Entity<AppState>,
     data: Arc<dyn DataSource>,
+    config_path: Option<PathBuf>,
     state: Loadable<HarnessesData>,
     editor: Option<RootsEditor>,
     busy: Option<HarnessId>,
@@ -244,6 +249,7 @@ impl HarnessesPage {
     pub fn new(
         app_state: Entity<AppState>,
         data: Arc<dyn DataSource>,
+        config_path: Option<PathBuf>,
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -255,6 +261,7 @@ impl HarnessesPage {
         let mut page = HarnessesPage {
             app_state,
             data,
+            config_path,
             state: Loadable::Loading,
             editor: None,
             busy: None,
@@ -269,9 +276,10 @@ impl HarnessesPage {
 
     pub fn reload(&mut self, cx: &mut Context<Self>) {
         let data = self.data.clone();
+        let config_path = self.config_path.clone();
         self._load = spawn_load(
             cx,
-            move || HarnessesData::load(&*data),
+            move || HarnessesData::load(&*data, config_path.as_deref()),
             |this, state, _| this.state = state,
         );
     }
@@ -856,7 +864,7 @@ mod tests {
 
     #[test]
     fn default_roots_cover_builtin_adapters() {
-        let d = default_roots();
+        let d = default_roots(None);
         for id in [
             HarnessId::CLAUDE_CODE,
             HarnessId::CODEX,
