@@ -178,7 +178,11 @@ impl SessionsPage {
             InputState::new(window, cx).placeholder("Search project, model, harness, branch…")
         });
         let subscriptions = vec![
-            cx.subscribe(&app_state, |this, _, _: &AppStateEvent, cx| this.reload(cx)),
+            cx.subscribe(&app_state, |this, _, ev: &AppStateEvent, cx| {
+                if *ev != AppStateEvent::ResolutionChanged {
+                    this.reload(cx);
+                }
+            }),
             cx.subscribe(&search, |this, input, ev: &InputEvent, cx| {
                 if matches!(ev, InputEvent::Change) {
                     this.query = input.read(cx).value().to_string();

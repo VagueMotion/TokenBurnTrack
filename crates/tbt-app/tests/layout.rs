@@ -76,9 +76,8 @@ fn harness_chips_are_centered_in_the_top_bar(cx: &mut TestAppContext) {
     );
 }
 
-#[gpui::test]
-fn narrow_window_keeps_top_bar_groups_apart(cx: &mut TestAppContext) {
-    let mut cx = open(cx, true, Some(size(px(1200.), px(800.))));
+fn assert_top_bar_fits(cx: &mut TestAppContext, width: f32) {
+    let mut cx = open(cx, true, Some(size(px(width), px(800.))));
     let ranges = cx.debug_bounds("date-ranges").unwrap();
     let sidebar = cx.debug_bounds("sidebar").unwrap();
     let chips = cx.debug_bounds("harness-chips").unwrap();
@@ -87,6 +86,18 @@ fn narrow_window_keeps_top_bar_groups_apart(cx: &mut TestAppContext) {
     assert!(chips.right() <= metric.left());
     let viewport = cx.update(|window, _| window.viewport_size());
     assert!(metric.right() <= viewport.width - sidebar.left());
+    let resolution = cx.debug_bounds("resolution-menu").unwrap();
+    assert!(resolution.right() <= ranges.right());
+}
+
+#[gpui::test]
+fn narrow_window_keeps_top_bar_groups_apart(cx: &mut TestAppContext) {
+    assert_top_bar_fits(cx, 1200.);
+}
+
+#[gpui::test]
+fn top_bar_fits_with_three_harness_chips(cx: &mut TestAppContext) {
+    assert_top_bar_fits(cx, 1280.);
 }
 
 #[gpui::test]

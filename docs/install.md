@@ -130,6 +130,19 @@ capturing Claude Code usage limits. The status line then runs
 `flatpak run --command=tbt-daemon io.VagueMotion.TokenBurnTrack statusline` next to a
 status line you already have, which keeps running on the host.
 
+Projects are grouped by git repository, but the sandbox cannot see your repositories by
+default, so worktrees and subfolders are listed as separate projects. To group them, give
+the app read access to all your files:
+
+```sh
+flatpak override --user --filesystem=host:ro io.VagueMotion.TokenBurnTrack
+```
+
+To allow less, use `--filesystem=<folder>:ro` instead. The folders you grant must cover
+both the repositories and their worktrees; repeat the option for more than one folder.
+Then restart the app. If *Collect while closed* is on, log out and back in instead, because
+a running `tbt-daemon` keeps its old sandbox. Projects are regrouped on the next sync.
+
 `tbt-daemon install` does not work inside the sandbox. To collect while the app is
 closed, turn on *Settings → General → Collect while closed*: it asks the desktop's
 background portal to start `tbt-daemon` at login, starts it right away in its own

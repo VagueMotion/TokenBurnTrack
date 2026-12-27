@@ -130,16 +130,18 @@ pub(crate) fn rebuild_session_totals(conn: &Connection, sessions: &[SessionId]) 
     Ok(())
 }
 
+pub(crate) const OVER_TIER: &str = "CASE WHEN mp.long_context_threshold IS NOT NULL
+      AND e.input_tokens + e.cache_write_5m_tokens + e.cache_write_1h_tokens
+          + e.cache_read_tokens > mp.long_context_threshold
+     THEN 1 ELSE 0 END";
+
 fn model_rollup_insert(hour: &str, filter: &str) -> String {
     format!(
         "INSERT INTO hourly_model_usage(hour, harness_id, provider, model, price_id, over_tier,
            events, input_tokens, output_tokens, cache_write_tokens, cache_read_tokens,
            cost_micros)
          SELECT {hour} AS h, e.harness_id, e.provider, e.model, COALESCE(e.price_id, 0),
-                CASE WHEN mp.long_context_threshold IS NOT NULL
-                      AND e.input_tokens + e.cache_write_5m_tokens + e.cache_write_1h_tokens
-                          + e.cache_read_tokens > mp.long_context_threshold
-                     THEN 1 ELSE 0 END AS over_tier,
+                {OVER_TIER} AS over_tier,
                 COUNT(*), SUM(e.input_tokens), SUM(e.output_tokens),
                 SUM(e.cache_write_5m_tokens + e.cache_write_1h_tokens), SUM(e.cache_read_tokens),
                 SUM(e.cost_micros)

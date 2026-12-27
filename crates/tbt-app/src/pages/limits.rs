@@ -14,7 +14,7 @@ use tbt_store::{LimitCurrent, LimitRow, QueryFilter};
 use super::{Loadable, spawn_load};
 use crate::app_state::{AppState, AppStateEvent};
 use crate::charts::format::{fmt_duration, fmt_pct};
-use crate::charts::time::{bucket_index, bucket_label, bucket_starts, bucket_title};
+use crate::charts::time::{bucket_index, bucket_labels, bucket_starts, bucket_title};
 use crate::charts::{
     ChartMark, ChartTheme, Hover, LineChart, LineMode, Series, ValueKind, legend, line_chart,
 };
@@ -123,9 +123,9 @@ impl LimitsData {
             None
         } else {
             Some(LineChart {
-                labels: starts
-                    .iter()
-                    .map(|t| bucket_label(*t, filter.bucket, tz).into())
+                labels: bucket_labels(&starts, filter.range, filter.bucket, tz)
+                    .into_iter()
+                    .map(Into::into)
                     .collect(),
                 titles: starts
                     .iter()
@@ -258,7 +258,9 @@ impl LimitsPage {
         cx: &mut Context<Self>,
     ) -> Self {
         let subscription = cx.subscribe(&app_state, |this, _, ev: &AppStateEvent, cx| match ev {
-            AppStateEvent::FiltersChanged | AppStateEvent::DataChanged => this.reload(cx),
+            AppStateEvent::FiltersChanged
+            | AppStateEvent::DataChanged
+            | AppStateEvent::ResolutionChanged => this.reload(cx),
             _ => {}
         });
         let mut page = LimitsPage {
@@ -418,6 +420,13 @@ impl LimitsPage {
     }
 }
 
+fn shown_used_bp(used_bp: Option<u16>, status: LimitStatus) -> Option<u16> {
+    match status {
+        LimitStatus::Rejected => Some(10_000),
+        LimitStatus::Ok => used_bp,
+    }
+}
+
 fn render_now_card(
     c: &LimitCurrent,
     color: Hsla,
@@ -431,8 +440,8 @@ fn render_now_card(
         harness_label(&c.harness),
         window_label(&c.limit_id, c.window_minutes)
     );
-    let percent = c
-        .used_bp
+    let used_bp = shown_used_bp(c.used_bp, c.status);
+    let percent = used_bp
         .map(|u| fmt_pct(u as f64 / 10_000.0))
         .unwrap_or_else(|| "–".into());
     let reset = match (c.resets_at, c.stale) {
@@ -460,7 +469,7 @@ fn render_now_card(
             v_flex()
                 .gap_1()
                 .child(ui::bar_cell(
-                    c.used_bp.unwrap_or(0) as f64 / 10_000.0,
+                    used_bp.unwrap_or(0) as f64 / 10_000.0,
                     color,
                     t.border.opacity(0.4),
                 ))
@@ -522,6 +531,13 @@ mod tests {
             used,
             resets_at: resets_at.map(ts),
         }
+    }
+
+    #[test]
+    fn a_rejected_limit_shows_as_full() {
+        assert_eq!(shown_used_bp(None, LimitStatus::Rejected), Some(10_000));
+        assert_eq!(shown_used_bp(Some(2300), LimitStatus::Ok), Some(2300));
+        assert_eq!(shown_used_bp(None, LimitStatus::Ok), None);
     }
 
     #[test]

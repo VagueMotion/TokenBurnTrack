@@ -223,3 +223,67 @@ fn limit_series_carries_in_the_value_in_effect_at_range_start() {
             .is_empty()
     );
 }
+
+fn five_hour(at: &str, used_bp: Option<u16>, resets_at: Option<&str>) -> LimitSample {
+    LimitSample {
+        limit_id: "claude:five_hour".into(),
+        window_minutes: 300,
+        observed_at: ts(at),
+        used_bp,
+        resets_at: resets_at.map(ts),
+        status: if used_bp.is_some() {
+            LimitStatus::Ok
+        } else {
+            LimitStatus::Rejected
+        },
+        plan: None,
+    }
+}
+
+fn current(samples: &[LimitSample]) -> tbt_store::LimitCurrent {
+    let mut db = Db::new();
+    insert(&mut db, &CC, "/spool.jsonl", samples);
+    let mut rows = db.store.limit_current(ts("2026-01-01T12:00:00Z")).unwrap();
+    assert_eq!(rows.len(), 1);
+    rows.remove(0)
+}
+
+#[test]
+fn limit_current_keeps_the_highest_value_of_the_window() {
+    let reset = Some("2026-01-01T14:00:00Z");
+    let row = current(&[
+        five_hour("2026-01-01T10:00:00Z", Some(2300), reset),
+        five_hour("2026-01-01T10:10:00Z", Some(6000), reset),
+        five_hour("2026-01-01T10:11:00Z", Some(2300), reset),
+    ]);
+    assert_eq!(row.used_bp, Some(6000));
+    assert_eq!(row.observed_at, ts("2026-01-01T10:11:00Z"));
+}
+
+#[test]
+fn limit_current_keeps_the_percentage_after_a_rejection() {
+    let reset = Some("2026-01-01T14:00:00Z");
+    let row = current(&[
+        five_hour("2026-01-01T10:00:00Z", Some(10_000), reset),
+        five_hour("2026-01-01T10:01:00Z", None, reset),
+    ]);
+    assert_eq!(row.used_bp, Some(10_000));
+    assert_eq!(row.status, LimitStatus::Rejected);
+}
+
+#[test]
+fn limit_current_moves_to_a_new_window() {
+    let old = five_hour(
+        "2026-01-01T08:00:00Z",
+        Some(9000),
+        Some("2026-01-01T09:00:00Z"),
+    );
+    for reset in [Some("2026-01-01T14:00:00Z"), None] {
+        let row = current(&[
+            old.clone(),
+            five_hour("2026-01-01T10:00:00Z", Some(500), reset),
+        ]);
+        assert_eq!(row.used_bp, Some(500));
+        assert_eq!(row.resets_at, reset.map(ts));
+    }
+}

@@ -146,8 +146,8 @@ FROM usage_event
 GROUP BY 1, 2, 3;
 "#;
 
-/// Git worktrees seen while they existed, with the main checkout they belong to,
-/// so their sessions still resolve after the worktree is deleted.
+/// Git checkouts and worktrees seen while they existed, with the main checkout they
+/// belong to, so their sessions still resolve after they are deleted.
 const V3: &str = r#"
 CREATE TABLE worktree (path TEXT PRIMARY KEY, main TEXT NOT NULL) WITHOUT ROWID;
 "#;

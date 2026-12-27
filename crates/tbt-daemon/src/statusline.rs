@@ -314,10 +314,9 @@ fn install_into(
         .with_context(|| format!("cannot create {}", config_dir.display()))?;
     if !reinstall {
         if let Some(text) = &existing {
-            std::fs::write(&backup_path, text)
-                .with_context(|| format!("cannot write {}", backup_path.display()))?;
+            write_atomic(&backup_path, text, &settings_path)?;
         }
-        write_atomic(&prev_path, &prev_contents)?;
+        write_atomic(&prev_path, &prev_contents, &settings_path)?;
     }
     if existing.is_none() {
         std::fs::create_dir_all(&claude_dir)
@@ -399,8 +398,7 @@ fn uninstall_from(
 
     std::fs::create_dir_all(config_dir)
         .with_context(|| format!("cannot create {}", config_dir.display()))?;
-    std::fs::write(&backup_path, &text)
-        .with_context(|| format!("cannot write {}", backup_path.display()))?;
+    write_atomic(&backup_path, &text, &settings_path)?;
     write_settings(&settings_path, &contents)?;
     match std::fs::remove_file(&prev_path) {
         Ok(()) => {}
@@ -413,22 +411,46 @@ fn uninstall_from(
 }
 
 fn write_settings(path: &Path, contents: &str) -> anyhow::Result<()> {
-    if write_atomic(path, contents).is_ok() {
+    let replaced = match std::fs::canonicalize(path) {
+        Ok(target) => write_atomic(&target, contents, &target).is_ok(),
+        Err(_) if path.is_symlink() => false,
+        Err(_) => write_atomic(path, contents, path).is_ok(),
+    };
+    if replaced {
         return Ok(());
     }
     std::fs::write(path, contents).with_context(|| format!("cannot write {}", path.display()))
 }
 
-fn write_atomic(path: &Path, contents: &str) -> anyhow::Result<()> {
+fn write_atomic(path: &Path, contents: &str, permissions_from: &Path) -> anyhow::Result<()> {
     let mut tmp = path.as_os_str().to_owned();
     tmp.push(".tmp");
     let tmp = PathBuf::from(tmp);
-    std::fs::write(&tmp, contents).with_context(|| format!("cannot write {}", tmp.display()))?;
-    if let Err(e) = std::fs::rename(&tmp, path) {
+    let _ = std::fs::remove_file(&tmp);
+    let result = write_private(&tmp, contents, permissions_from)
+        .with_context(|| format!("cannot write {}", tmp.display()))
+        .and_then(|()| {
+            std::fs::rename(&tmp, path)
+                .with_context(|| format!("cannot replace {}", path.display()))
+        });
+    if result.is_err() {
         let _ = std::fs::remove_file(&tmp);
-        return Err(e).with_context(|| format!("cannot replace {}", path.display()));
     }
-    Ok(())
+    result
+}
+
+fn write_private(path: &Path, contents: &str, permissions_from: &Path) -> std::io::Result<()> {
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let mut file = options.open(path)?;
+    file.write_all(contents.as_bytes())?;
+    match std::fs::metadata(permissions_from) {
+        Ok(source) => file.set_permissions(source.permissions()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e),
+    }
 }
 
 fn indent(out: &mut impl Write, text: &str) -> std::io::Result<()> {
@@ -886,5 +908,52 @@ mod tests {
         let mut out = Vec::new();
         chain(b"{}", &prev, &mut out).unwrap();
         assert!(out.is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn install_and_uninstall_keep_a_private_symlinked_settings_file() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = TempDir::new().unwrap();
+        let config = dir.path().join("config");
+        let claude = dir.path().join(".claude");
+        std::fs::create_dir_all(&claude).unwrap();
+        let target = dir.path().join("dotfiles.json");
+        std::fs::write(&target, r#"{"env":{"KEY":"secret"}}"#).unwrap();
+        std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o600)).unwrap();
+        let link = claude.join("settings.json");
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        let mut out = Vec::new();
+
+        install_into(
+            dir.path(),
+            &config,
+            "tbt-daemon statusline",
+            false,
+            false,
+            &mut out,
+        )
+        .unwrap();
+        assert!(link.is_symlink());
+        assert!(
+            std::fs::read_to_string(&target)
+                .unwrap()
+                .contains("tbt-daemon")
+        );
+        assert_eq!(mode(&target), 0o600);
+        assert_eq!(mode(&config.join(BACKUP_FILE)), 0o600);
+        assert_eq!(mode(&config.join(PREV_FILE)), 0o600);
+
+        uninstall_from(dir.path(), &config, false, &mut out).unwrap();
+        assert!(link.is_symlink());
+        assert!(
+            !std::fs::read_to_string(&target)
+                .unwrap()
+                .contains("tbt-daemon")
+        );
+        assert_eq!(mode(&target), 0o600);
+        assert_eq!(mode(&config.join(BACKUP_FILE)), 0o600);
     }
 }
