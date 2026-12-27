@@ -33,8 +33,9 @@
 </p>
 
 > [!NOTE]
-> Your usage data never leaves your machine. TokenBurnTrack only reads the agents' log
-> files, and keeps your history after the agents delete or rotate them.
+> Your usage data stays on your machine unless you connect your own sync server.
+> TokenBurnTrack only reads the agents' log files, and keeps your history after the agents
+> delete or rotate them.
 
 ## 🚀 Quick start
 
@@ -136,6 +137,8 @@ builds are in [docs/install.md](docs/install.md). Settings are in
 - **Background collector.** `tbt-daemon` runs from a systemd user timer, a launchd agent
   or a Windows scheduled task, and shares a lock with the app so only one ingests at a
   time.
+- **Optional synchronization.** Combine the usage of several PCs through a
+  [server you run yourself](docs/configuration.md#synchronization-with-your-own-server).
 
 ## 🖼️ Screenshots
 
@@ -176,7 +179,7 @@ and how to read a harness from another location in
 
 ## 🔒 Privacy
 
-Everything stays on your machine. The data directory
+Everything stays on your machine unless you connect a sync server. The data directory
 (`~/.local/share/tokenburntrack` on Linux) holds:
 
 - `tbt.sqlite`: sessions, one row per API call (time, harness, provider, model, token
@@ -186,6 +189,8 @@ Everything stays on your machine. The data directory
 - `collector.lock`: the lock shared by the app and the daemon;
 - `daemon.lock`: held by a long-running `tbt-daemon`, so only one runs per data
   directory;
+- `sync_account.json` and `sync.lock`: only if you use a sync server, its address and your
+  login (a token, never the password), and a lock so only one synchronization runs;
 - `logs/`: daily-rotated daemon logs (30 days kept).
 
 Message content depends on the `privacy` setting:
@@ -196,11 +201,26 @@ Message content depends on the `privacy` setting:
 | `metadata_only` (default) | role, kind, tool name, timestamps; no text |
 | `truncated_preview` | the above plus the first 280 characters of the text |
 
-No usage data is sent anywhere. The app makes two kinds of request: at startup it asks
-GitHub for the latest release to tell you about a new version (turn this off in
-Settings → General or with `check_for_updates = false`), and the optional LiteLLM price
-import downloads the public price list when you click it in Settings. The systemd unit
-runs the daemon without network access.
+The app makes three kinds of request:
+
+- At startup it asks GitHub for the latest release to tell you about a new version. Turn
+  this off in *Settings → General* or with `check_for_updates = false`.
+- The optional LiteLLM price import downloads the public price list when you click it in
+  Settings.
+- If you connect a sync server in *Settings → Synchronization*, the app exchanges usage
+  data with that server. Without one, no usage data is sent anywhere.
+
+What the sync server gets depends on the same `privacy` setting:
+
+| Level | Sent to your sync server |
+|---|---|
+| `off` | sessions (project path, git branch, harness version, times) and API calls (time, harness, provider, model, token counts, cost reported by the harness, project path); no messages |
+| `metadata_only` (default) | the above plus role, kind, tool name and time of each message; no message text and no session titles |
+| `truncated_preview` | the above plus session titles and the stored message previews |
+
+The raw usage JSON and the costs calculated by the app are never sent. Whoever runs the
+server can read everything it stores. `tbt-daemon` never synchronizes, and the systemd unit
+runs it without network access.
 
 ## 📄 License
 
