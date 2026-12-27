@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use tbt_core::{
     Decimal, EventId, HarnessId, MessageRecord, PrivacyLevel, RawValue, SessionUpsert, Timestamp,
     UsageEvent,
@@ -24,6 +25,16 @@ impl Sender {
         match *harness == HarnessId::GOOSE {
             true => self.prefix() + id,
             false => id.to_owned(),
+        }
+    }
+
+    fn event_key(&self, harness: &HarnessId, key: &str) -> String {
+        match *harness == HarnessId::HERMES_AGENT {
+            true => Sha256::digest(key)
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect(),
+            false => self.id(harness, key),
         }
     }
 
@@ -109,7 +120,7 @@ impl Outgoing for (EventId, UsageEvent) {
     fn wire(&self, sender: &Sender) -> Option<UsageEvent> {
         let e = &self.1;
         let wire = UsageEvent {
-            dedup_key: sender.id(&e.harness, &e.dedup_key),
+            dedup_key: sender.event_key(&e.harness, &e.dedup_key),
             session_ext_id: sender.id(&e.harness, &e.session_ext_id),
             raw: None,
             ..e.clone()
@@ -137,7 +148,10 @@ impl Outgoing for OutgoingMessage {
         let named = !self.message.session_ext_id.is_empty();
         let mut message = sender.privacy.apply(vec![self.message.clone()]).pop()?;
         message.session_ext_id = sender.id(&self.harness, &message.session_ext_id);
-        message.event_dedup_key = sender.link(&self.harness, message.event_dedup_key.as_deref());
+        message.event_dedup_key = message
+            .event_dedup_key
+            .map(|key| sender.event_key(&self.harness, &key))
+            .filter(|key| valid_id(key));
         let valid = [self.harness.as_str(), &message.session_ext_id, &message.key]
             .into_iter()
             .all(valid_id);

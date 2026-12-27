@@ -210,11 +210,11 @@ impl SettingsPage {
                     .gap_1()
                     .child(label("What is sent", cx))
                     .child(ui::muted_text(
-                        "Sessions with project paths and git branches, and token counts with model names and the costs reported by the agents.",
+                        "Sessions and calls with agent, version, times, project paths, git branches, model names, token counts and the costs reported by the agents.",
                         cx,
                     ))
                     .child(ui::muted_text(
-                        "Role, tool name and time of each message. With message privacy Off, nothing about messages is sent.",
+                        "Role, kind, tool name and time of each message. With message privacy Off, nothing about messages is sent.",
                         cx,
                     ))
                     .child(ui::muted_text(

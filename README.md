@@ -47,9 +47,9 @@ Download from the [latest release](https://github.com/VagueMotion/TokenBurnTrack
 | macOS | `TokenBurnTrack-<version>-macos-universal.dmg` | [![Download for macOS](https://img.shields.io/badge/Download-000000?style=for-the-badge&logo=apple&logoColor=white)](https://github.com/VagueMotion/TokenBurnTrack/releases/download/v1.2.0/TokenBurnTrack-1.2.0-macos-universal.dmg) |
 | Linux | `TokenBurnTrack-<version>-x86_64.flatpak` (preferred) or `.AppImage` | [![Download Flatpak for Linux](https://img.shields.io/badge/Download%20Flatpak-FCC624?style=for-the-badge&logo=linux&logoColor=black)](https://github.com/VagueMotion/TokenBurnTrack/releases/download/v1.2.0/TokenBurnTrack-1.2.0-x86_64.flatpak) [![Download AppImage for Linux](https://img.shields.io/badge/Download%20AppImage-FCC624?style=for-the-badge&logo=linux&logoColor=black)](https://github.com/VagueMotion/TokenBurnTrack/releases/download/v1.2.0/TokenBurnTrack-1.2.0-x86_64.AppImage) |
 
-The app syncs on startup, every hour and on *Sync now*, but only while it is open. The
-daemon (`tbt-daemon`) is a small collector without a window that runs once an hour in
-the background, so usage is still recorded when the app is closed, before some agents
+The app reads the logs on startup, every hour and on *Sync now*, but only while it is
+open. The daemon (`tbt-daemon`) is a small collector without a window that runs once an
+hour in the background, so usage is still recorded when the app is closed, before some agents
 delete their old logs. It is optional. Run it with `uninstall` to remove it.
 
 ### <img src="docs/images/platforms/windows.svg" alt="" height="20"> Windows
@@ -214,13 +214,17 @@ What the sync server gets depends on the same `privacy` setting:
 
 | Level | Sent to your sync server |
 |---|---|
-| `off` | sessions (project path, git branch, harness version, times) and API calls (time, harness, provider, model, token counts, cost reported by the harness, project path); no messages |
-| `metadata_only` (default) | the above plus role, kind, tool name and time of each message; no message text and no session titles |
+| `off` | sessions (IDs and links between them, project path, git branch, harness version, times) and API calls (ID, time, harness, provider, model, token counts, cost reported by the harness, project path); no messages |
+| `metadata_only` (default) | the above plus ID, role, kind, tool name and time of each message; no message text and no session titles |
 | `truncated_preview` | the above plus session titles and the stored message previews |
 
-The raw usage JSON and the costs calculated by the app are never sent. Whoever runs the
-server can read everything it stores. `tbt-daemon` never synchronizes, and the systemd unit
-runs it without network access.
+For LM Studio, the ID of a user message contains a short hash of its text. It does not show
+the text, but someone could use it to check a guess.
+
+The server also gets your username and the device name. The raw usage JSON and the costs
+calculated by the app are never sent. Whoever runs the server can read everything it
+stores. `tbt-daemon` never synchronizes, and the systemd unit runs it without network
+access.
 
 ## 📄 License
 

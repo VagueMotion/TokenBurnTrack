@@ -454,6 +454,34 @@ fn goose_ids_do_not_collide_between_pcs() {
 }
 
 #[test]
+fn hermes_keys_do_not_reveal_the_provider_address() {
+    let hermes = HarnessId::HERMES_AGENT;
+    let server = Server::start();
+    let (a, b) = (server.pc("a"), server.pc("b"));
+    let key = "s:model:lmstudio:https://bob:hunter2@llm.internal/v1:1";
+    a.read(
+        &hermes,
+        &[session(&hermes, "s", "t")],
+        &[event(&hermes, key, "s")],
+        &[message("m", "s", key)],
+    );
+    a.sync_ok(PREVIEW);
+    b.sync_ok(PREVIEW);
+    server.with(|s| {
+        assert_eq!(
+            s.of("message")[0]["event_dedup_key"],
+            s.of("event")[0]["dedup_key"]
+        );
+        for r in &s.log {
+            assert!(!r.body.to_string().contains("llm.internal"));
+        }
+    });
+    a.sync_full(PREVIEW);
+    assert_eq!(a.events(), [key]);
+    assert_eq!((b.events().len(), b.messages().len()), (1, 1));
+}
+
+#[test]
 fn usage_of_copied_sessions_is_not_counted_twice() {
     for harness in COPYABLE_HARNESSES {
         let server = Server::start();
@@ -472,7 +500,9 @@ fn usage_of_copied_sessions_is_not_counted_twice() {
             b.sync_ok(METADATA);
         }
         assert_eq!(a.events(), ["a", "x"]);
-        assert_eq!(b.events(), ["b", "x"]);
+        let events = b.events();
+        assert_eq!(events.len(), 2, "{harness:?}");
+        assert!(events.contains(&"b".to_owned()));
         assert_eq!(
             (a.messages(), b.messages()),
             (vec!["a".into()], vec!["b".into()])

@@ -159,10 +159,18 @@ the server's web page. Lowering `privacy` does not remove what was already sent 
 
 ### Known limits
 
+- **Do not copy the data directory to another PC** that you also keep using. Both PCs would
+  count as the same one, and each would miss Goose usage of the other.
 - **Goose:** if you delete `tbt.sqlite` and synchronize again, Goose usage that this PC sent
   before is counted twice, because it looks like the usage of another PC.
+- **Zed and Hermes Agent:** if you delete `tbt.sqlite` and a session was used since the last
+  synchronization, the other PCs count the earlier usage of that session twice.
 - **Zed, Hermes Agent and Grok Build:** if you copied their data folder from one PC to
-  another, a third PC can count the same usage twice.
+  another and continued the same session on both, each of the two PCs shows only its own
+  usage of that session, and a third PC can count some of it twice.
+- **Message previews:** after you raised `privacy` from `metadata_only` to
+  `truncated_preview`, messages that were already synchronized stay without a preview on the
+  other PCs.
 - **Projects:** when a folder is later grouped into its git repository, calls that were
   already sent keep the old project path on the other PCs.
 - **Session titles** can differ between two PCs that both read the same session.

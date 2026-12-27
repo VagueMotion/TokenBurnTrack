@@ -606,6 +606,8 @@ impl SettingsPage {
                 } else {
                     ""
                 };
+                self.server_sync
+                    .update(cx, |s, _| s.privacy_saved(cfg.privacy));
                 let tray = crate::tray::set_enabled(cfg.minimize_to_tray, cx);
                 self.config.loaded = Ok(cfg);
                 self._tray = cx.spawn(async move |this, cx| {

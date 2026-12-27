@@ -10,6 +10,7 @@ use tbt_app::pages::Page;
 use tbt_app::server_sync::{CHECK_INTERVAL, ServerSync};
 use tbt_app::workspace::{Shared, Workspace};
 use tbt_collector::{Collector, CollectorConfig, Registry};
+use tbt_core::PrivacyLevel;
 use tbt_store::Store;
 use tempfile::TempDir;
 
@@ -292,6 +293,27 @@ fn the_interval_is_read_again_while_waiting(cx: &mut TestAppContext) {
     assert_eq!(wait(1), 1);
     assert_eq!(wait(3), 1);
     assert!(errors(&sync, &mut cx).is_empty());
+}
+
+#[gpui::test]
+fn a_privacy_change_restarts_the_running_sync(cx: &mut TestAppContext) {
+    let (server, pc) = (Server::start(), Pc::new());
+    pc.connect(&server);
+    let (sync, mut cx) = pc.open(cx);
+    let mut change_during_a_run = |config: &str| {
+        sync.update(&mut cx, |s, cx| {
+            s.sync_now(false, cx);
+            std::fs::write(pc.config(), config).unwrap();
+            s.privacy_saved(PrivacyLevel::Off);
+        });
+        draw(&mut cx);
+        (server.calls("/changes").len(), errors(&sync, &mut cx))
+    };
+    let (calls, skipped) = change_during_a_run("privacy = 3");
+    assert_eq!(calls, 0);
+    assert!(skipped.iter().any(|e| e.contains("config.toml")));
+    std::fs::remove_file(pc.config()).unwrap();
+    assert_eq!(change_during_a_run("privacy = \"off\""), (1, vec![]));
 }
 
 #[gpui::test]

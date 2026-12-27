@@ -85,9 +85,9 @@ pub(crate) fn upsert_project(
     let Some(path) = path.filter(|p| !p.is_empty()) else {
         return Ok(ProjectId::NONE);
     };
-    // A stored path was resolved when it was stored, and projects stored before are
-    // folded by `fold_projects_into_repos`, so the filesystem is only checked for
-    // new paths.
+    // A stored local path was resolved when it was stored, and projects stored before
+    // are folded by `fold_projects_into_repos`, so the filesystem is only checked for
+    // new or pulled paths.
     let stored: Option<(i64, bool)> = conn
         .prepare_cached("SELECT id, local FROM project WHERE path = ?1")?
         .query_row([path], |r| Ok((r.get(0)?, r.get(1)?)))

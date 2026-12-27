@@ -24,7 +24,7 @@ pub enum SyncError {
     Unauthorized,
     #[error("Wrong username or password.")]
     BadCredentials,
-    #[error("The server did not accept this login as a device. Connect again with a device name.")]
+    #[error("The server did not accept this login as a device. Disconnect, then connect again.")]
     DeviceRequired,
     #[error(
         "The server has no login yet. Open its web page, create the login with the setup code \

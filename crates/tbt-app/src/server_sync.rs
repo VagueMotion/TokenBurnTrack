@@ -85,6 +85,8 @@ pub struct ServerSync {
     schedule: Schedule,
     cancel: Arc<AtomicBool>,
     disconnect_next: bool,
+    privacy: PrivacyLevel,
+    restart: bool,
     _job: Task<()>,
     _ticker: Task<()>,
     _subscription: Subscription,
@@ -119,6 +121,8 @@ impl ServerSync {
             schedule: Schedule::default(),
             cancel: Arc::default(),
             disconnect_next: false,
+            privacy: PrivacyLevel::default(),
+            restart: false,
             _job: Task::ready(()),
             _ticker: ticker,
             _subscription: subscription,
@@ -208,6 +212,9 @@ impl ServerSync {
 
     fn tick(&mut self, cx: &mut Context<Self>) {
         if self.schedule.running {
+            if let Ok(config) = load_config(self.config_path.as_deref()) {
+                self.privacy_saved(config.privacy);
+            }
             return;
         }
         self.reload_account();
@@ -220,6 +227,13 @@ impl ServerSync {
             self.start_sync(config.privacy, false, cx);
         }
         cx.notify();
+    }
+
+    pub fn privacy_saved(&mut self, privacy: PrivacyLevel) {
+        if self.activity == Some(Activity::Syncing) && self.privacy != privacy {
+            self.cancel.store(true, Ordering::Relaxed);
+            self.restart = true;
+        }
     }
 
     fn collected(&mut self, cx: &mut Context<Self>) {
@@ -256,6 +270,8 @@ impl ServerSync {
         };
         let cancel = Arc::new(AtomicBool::new(false));
         self.cancel = cancel.clone();
+        self.privacy = privacy;
+        self.restart = false;
         self.begin(Activity::Syncing, cx);
         self._job = cx.spawn(async move |this, cx| {
             let (outcome, last_sync) = cx
@@ -300,6 +316,8 @@ impl ServerSync {
         self.outcome = Some(outcome);
         if std::mem::take(&mut self.disconnect_next) {
             self.start_disconnect(cx);
+        } else if std::mem::take(&mut self.restart) {
+            self.sync_now(false, cx);
         } else if again {
             self.collected(cx);
         }
