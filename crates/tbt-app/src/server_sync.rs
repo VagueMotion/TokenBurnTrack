@@ -27,6 +27,7 @@ pub struct Connected;
 pub struct UntrustedServer {
     pub url: String,
     pub fingerprint: String,
+    pub changed: bool,
 }
 
 pub fn load_config(path: Option<&Path>) -> Result<CollectorConfig, ConfigError> {
@@ -355,6 +356,7 @@ impl ServerSync {
         self.error = None;
         self.outcome = None;
         self.begin(Activity::Connecting, cx);
+        let changed = trusted.is_some();
         self._job = cx.spawn(async move |this, cx| {
             let result = cx
                 .background_executor()
@@ -372,7 +374,11 @@ impl ServerSync {
                         s.sync_now(false, cx);
                     }
                     Err((SyncError::UntrustedCertificate { fingerprint }, url)) => {
-                        s.untrusted = Some(UntrustedServer { url, fingerprint });
+                        s.untrusted = Some(UntrustedServer {
+                            url,
+                            fingerprint,
+                            changed,
+                        });
                     }
                     Err((e, _)) => s.error = Some(e.to_string()),
                 }
