@@ -81,6 +81,7 @@ pub struct SyncCore {
     collector: Mutex<Arc<Collector>>,
     reload: Option<ConfigLoader>,
     running: AtomicBool,
+    write_gate: Arc<Mutex<()>>,
 }
 
 impl SyncCore {
@@ -89,7 +90,13 @@ impl SyncCore {
             collector: Mutex::new(collector),
             reload: None,
             running: AtomicBool::new(false),
+            write_gate: Arc::default(),
         }
+    }
+
+    pub fn with_write_gate(mut self, gate: Arc<Mutex<()>>) -> SyncCore {
+        self.write_gate = gate;
+        self
     }
 
     pub fn reloading_config(
@@ -126,6 +133,7 @@ impl SyncCore {
         if self.running.swap(true, Ordering::AcqRel) {
             return SyncResult::Skipped;
         }
+        let _gate = self.write_gate.lock().unwrap_or_else(|e| e.into_inner());
         let outcome = catch_unwind(AssertUnwindSafe(|| {
             self.current_collector().ingest_run(trigger)
         }));
@@ -327,6 +335,7 @@ impl EventEmitter<Collected> for CollectorBridge {}
 
 pub struct CollectorBridge {
     core: Option<Arc<SyncCore>>,
+    write_gate: Arc<Mutex<()>>,
     app_state: Entity<AppState>,
     data: Arc<dyn DataSource>,
     watch: Option<Watch>,
@@ -345,13 +354,14 @@ impl CollectorBridge {
         config_path: Option<PathBuf>,
         cx: &mut Context<Self>,
     ) -> CollectorBridge {
+        let write_gate: Arc<Mutex<()>> = Arc::default();
         let (core, unavailable) = match source {
-            SyncSource::Collector(c) => (
-                Some(Arc::new(SyncCore::new(c).reloading_config(move || {
-                    load_config(config_path.as_deref())
-                }))),
-                None,
-            ),
+            SyncSource::Collector(c) => {
+                let core = SyncCore::new(c)
+                    .with_write_gate(write_gate.clone())
+                    .reloading_config(move || load_config(config_path.as_deref()));
+                (Some(Arc::new(core)), None)
+            }
             SyncSource::Unavailable(msg) => (None, Some(msg)),
             SyncSource::Mock => (None, None),
         };
@@ -373,6 +383,7 @@ impl CollectorBridge {
         });
         let mut bridge = CollectorBridge {
             core,
+            write_gate,
             app_state,
             data,
             watch,
@@ -391,6 +402,10 @@ impl CollectorBridge {
             bridge._tasks.push(Self::spawn_watch_poll(cx));
         }
         bridge
+    }
+
+    pub fn write_gate(&self) -> Arc<Mutex<()>> {
+        self.write_gate.clone()
     }
 
     pub fn sync_now(&mut self, cx: &mut Context<Self>) {

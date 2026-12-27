@@ -34,6 +34,8 @@ pub fn entries_text(cfg: &CollectorConfig) -> String {
                 || l.starts_with("check_for_updates =")
                 || l.starts_with("collect_while_closed =")
                 || l.starts_with("minimize_to_tray =")
+                || l.starts_with("update_prices_daily =")
+                || l.starts_with("update_prices_for_new_models =")
         })
         .collect();
     let mut out = kept.join("\n");

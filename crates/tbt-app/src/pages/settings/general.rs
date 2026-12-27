@@ -128,6 +128,8 @@ mod tests {
             check_for_updates: false,
             collect_while_closed: false,
             minimize_to_tray: true,
+            update_prices_daily: false,
+            update_prices_for_new_models: false,
             server_sync_interval_minutes: None,
         };
         let form = GeneralForm::from_config(&cfg);

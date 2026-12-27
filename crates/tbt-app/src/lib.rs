@@ -7,6 +7,7 @@ pub mod data;
 pub mod export;
 pub mod pages;
 pub mod palette;
+pub mod price_updates;
 pub mod server_sync;
 pub mod tray;
 pub mod ui;

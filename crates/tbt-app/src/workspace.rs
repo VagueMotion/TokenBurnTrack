@@ -30,6 +30,7 @@ use crate::pages::sessions::SessionsPage;
 use crate::pages::settings::SettingsPage;
 use crate::pages::settings::general::effective_data_dir;
 use crate::palette::{harness_color, harness_label};
+use crate::price_updates::{Fetch, PriceUpdates};
 use crate::server_sync::ServerSync;
 use crate::{ui_state, window_state};
 
@@ -55,6 +56,7 @@ pub struct Workspace {
     detail: Option<(SessionId, AnyView)>,
     sync: Entity<CollectorBridge>,
     server_sync: Entity<ServerSync>,
+    price_updates: Entity<PriceUpdates>,
     calendar: Entity<CalendarState>,
     custom_open: bool,
     title_drag: bool,
@@ -117,6 +119,7 @@ pub struct Shared {
     app_state: Entity<AppState>,
     sync: Entity<CollectorBridge>,
     server_sync: Entity<ServerSync>,
+    price_updates: Entity<PriceUpdates>,
     data: Arc<dyn DataSource>,
 }
 
@@ -129,12 +132,28 @@ impl Shared {
         config_path: Option<std::path::PathBuf>,
         cx: &mut App,
     ) -> Shared {
+        let fetch = Arc::new(crate::pages::settings::ops::fetch_litellm);
+        Self::with_price_fetch(data, sync, config_path, fetch, cx)
+    }
+
+    pub fn with_price_fetch(
+        data: Arc<dyn DataSource>,
+        sync: SyncSource,
+        config_path: Option<std::path::PathBuf>,
+        fetch: Fetch,
+        cx: &mut App,
+    ) -> Shared {
         let app_state = cx.new(|_| AppState::default());
         crate::pages::session_detail::debug_open_from_env(&app_state, cx);
         let sync = {
             let (app_state, data) = (app_state.clone(), data.clone());
             let config_path = config_path.clone();
             cx.new(|cx| CollectorBridge::new(sync, app_state, data, config_path, cx))
+        };
+        let price_updates = {
+            let (state, gate) = (app_state.clone(), sync.read(cx).write_gate());
+            let (db, config_path) = (data.db_path(), config_path.clone());
+            cx.new(|cx| PriceUpdates::new(state, gate, db, config_path, fetch, cx))
         };
         let server_sync = {
             let data_dir = effective_data_dir(data.db_path().as_deref());
@@ -144,6 +163,7 @@ impl Shared {
             app_state,
             sync,
             server_sync,
+            price_updates,
             data,
         }
     }
@@ -154,6 +174,10 @@ impl Shared {
 
     pub fn server_sync(&self) -> &Entity<ServerSync> {
         &self.server_sync
+    }
+
+    pub fn price_updates(&self) -> &Entity<PriceUpdates> {
+        &self.price_updates
     }
 }
 
@@ -234,6 +258,7 @@ impl Workspace {
             app_state,
             sync,
             server_sync,
+            price_updates,
             data,
         } = shared;
         cx.observe(&app_state, |_, _, cx| cx.notify()).detach();
@@ -295,6 +320,7 @@ impl Workspace {
             detail: None,
             sync,
             server_sync,
+            price_updates,
             calendar,
             custom_open: false,
             title_drag: false,
@@ -332,7 +358,8 @@ impl Workspace {
             }
             Page::Settings => {
                 let sync = self.server_sync.clone();
-                let page = cx.new(|cx| SettingsPage::new(s, d, sync, window, cx));
+                let prices = self.price_updates.clone();
+                let page = cx.new(|cx| SettingsPage::new(s, d, sync, prices, window, cx));
                 cx.observe(&page, |_, _, cx| cx.notify()).detach();
                 self.settings = Some(page.clone());
                 page.into()
