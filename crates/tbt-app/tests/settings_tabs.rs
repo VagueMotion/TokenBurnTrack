@@ -34,6 +34,7 @@ fn settings_has_harnesses_prices_and_import_export_tabs(cx: &mut TestAppContext)
         "settings-tab-Prices",
         "settings-tab-Harnesses",
         "settings-tab-Import & export",
+        "settings-tab-Synchronization",
         "settings-tab-About",
     ] {
         assert!(cx.debug_bounds(tab).is_some(), "{tab} is drawn");

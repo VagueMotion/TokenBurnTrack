@@ -97,7 +97,7 @@ impl GeneralForm {
     }
 }
 
-fn parse_whole(text: &str) -> Option<u32> {
+pub(super) fn parse_whole(text: &str) -> Option<u32> {
     let s = text.trim();
     if s.is_empty() || !s.bytes().all(|b| b.is_ascii_digit()) {
         return None;

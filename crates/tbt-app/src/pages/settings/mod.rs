@@ -4,14 +4,15 @@ pub mod generic_jsonl;
 pub mod ops;
 pub mod price_form;
 pub mod prices;
+pub mod sync;
 mod view;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use gpui::{App, AppContext, Context, Entity, IntoElement, Render, Subscription, Task, Window};
 use gpui_component::input::{InputEvent, InputState, TextareaState};
-use tbt_collector::{CollectorConfig, default_config_path};
+use tbt_collector::CollectorConfig;
 use tbt_core::{ModelPrice, PriceId, PrivacyLevel};
 use tbt_store::{Store, UnpricedModel};
 
@@ -20,12 +21,14 @@ use self::generic_jsonl::Checked;
 use self::ops::ImportPreview;
 use self::price_form::{EffectiveFrom, LongContextForm, PriceForm, SaveKind, plan_save};
 use self::prices::PriceFilter;
+use self::sync::SyncInputs;
 use super::{Loadable, spawn_load};
 use crate::app_state::{AppState, AppStateEvent};
 use crate::background::Started;
 use crate::data::{self, DataSource};
 use crate::export::{self, Dataset, Format};
 use crate::pages::harnesses::HarnessesPage;
+use crate::server_sync::{Connected, ServerSync};
 use crate::ui;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -34,16 +37,18 @@ enum Tab {
     Prices,
     Harnesses,
     ImportExport,
+    Synchronization,
     About,
 }
 
 impl Tab {
     /// Display order of the tab strip; the first entry is the one the page opens on.
-    const ALL: [Tab; 5] = [
+    const ALL: [Tab; 6] = [
         Tab::General,
         Tab::Prices,
         Tab::Harnesses,
         Tab::ImportExport,
+        Tab::Synchronization,
         Tab::About,
     ];
 
@@ -53,6 +58,7 @@ impl Tab {
             Tab::General => "General",
             Tab::Harnesses => "Harnesses",
             Tab::ImportExport => "Import & export",
+            Tab::Synchronization => "Synchronization",
             Tab::About => "About",
         }
     }
@@ -113,6 +119,7 @@ struct GeneralInputs {
 pub struct SettingsPage {
     app_state: Entity<AppState>,
     data: Arc<dyn DataSource>,
+    server_sync: Entity<ServerSync>,
     tab: Tab,
     notice: Option<Notice>,
     busy: bool,
@@ -127,6 +134,7 @@ pub struct SettingsPage {
     import_busy: bool,
     config: ConfigState,
     general: GeneralInputs,
+    sync: SyncInputs,
     generic_editor: Entity<TextareaState>,
     generic_check: Option<Result<Checked, String>>,
     export_path: Entity<InputState>,
@@ -154,8 +162,8 @@ fn set(e: &Entity<InputState>, text: &str, window: &mut Window, cx: &mut App) {
     e.update(cx, |s, cx| s.set_value(text, window, cx));
 }
 
-fn load_config() -> ConfigState {
-    let path = default_config_path();
+fn load_config(path: Option<&Path>) -> ConfigState {
+    let path = path.map(Path::to_path_buf);
     let loaded = match &path {
         Some(p) => CollectorConfig::load(p).map_err(|e| e.to_string()),
         None => Err("no config directory is known for this platform".to_owned()),
@@ -167,6 +175,7 @@ impl SettingsPage {
     pub fn new(
         app_state: Entity<AppState>,
         data: Arc<dyn DataSource>,
+        server_sync: Entity<ServerSync>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -188,7 +197,7 @@ impl SettingsPage {
         };
         let import_path = input(window, cx, "/path/to/model_prices_and_context_window.json");
 
-        let config = load_config();
+        let config = load_config(server_sync.read(cx).config_path());
         let form = GeneralForm::from_config(config.loaded.as_ref().unwrap_or(&Default::default()));
         let general = GeneralInputs {
             interval: input(window, cx, "60"),
@@ -206,6 +215,13 @@ impl SettingsPage {
         set(&general.retention, &form.retention_days, window, cx);
         set(&general.data_dir, &form.data_dir, window, cx);
 
+        let sync = SyncInputs::new(
+            &server_sync,
+            config.loaded.as_ref().unwrap_or(&Default::default()),
+            window,
+            cx,
+        );
+
         let generic_editor = cx.new(|cx| TextareaState::new(window, cx).rows(18));
         if let Ok(cfg) = &config.loaded {
             let text = generic_jsonl::entries_text(cfg);
@@ -218,10 +234,17 @@ impl SettingsPage {
 
         let harnesses = {
             let (s, d) = (app_state.clone(), data.clone());
-            cx.new(|cx| HarnessesPage::new(s, d, window, cx))
+            let path = config.path.clone();
+            cx.new(|cx| HarnessesPage::new(s, d, path, window, cx))
         };
 
         let subscriptions = vec![
+            cx.observe(&server_sync, |_, _, cx| cx.notify()),
+            cx.subscribe_in(
+                &server_sync,
+                window,
+                |this, _, _: &Connected, window, cx| this.sync.clear_password(window, cx),
+            ),
             cx.subscribe(&app_state, |this, _, ev: &AppStateEvent, cx| {
                 if *ev == AppStateEvent::DataChanged {
                     this.reload(cx);
@@ -237,6 +260,7 @@ impl SettingsPage {
         let mut page = SettingsPage {
             app_state,
             data,
+            server_sync,
             tab: Tab::ALL[0],
             notice: None,
             busy: false,
@@ -251,6 +275,7 @@ impl SettingsPage {
             import_busy: false,
             config,
             general,
+            sync,
             generic_editor,
             generic_check: None,
             export_path,

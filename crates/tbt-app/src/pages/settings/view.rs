@@ -20,14 +20,14 @@ use crate::data;
 use crate::export::{Dataset, Format};
 use crate::ui::{self, Col};
 
-fn label(text: impl Into<SharedString>, cx: &gpui::App) -> impl IntoElement {
+pub(super) fn label(text: impl Into<SharedString>, cx: &gpui::App) -> impl IntoElement {
     div()
         .text_xs()
         .text_color(cx.theme().muted_foreground)
         .child(text.into())
 }
 
-fn field(
+pub(super) fn field(
     title: &'static str,
     input: &Entity<InputState>,
     width: f32,
@@ -74,6 +74,7 @@ impl SettingsPage {
                 .child(self.render_generic(cx))
                 .child(self.render_export(cx))
                 .into_any_element(),
+            Tab::Synchronization => self.render_sync(cx),
             Tab::About => self.render_about(cx),
         };
         v_flex()
@@ -1020,7 +1021,7 @@ impl SettingsPage {
         ui::card(about::APP_NAME, cx)
             .child(ui::muted_text(
                 "Tracks the token usage and cost of AI coding agents from their local logs. \
-                 Everything stays on this machine.",
+                 Your usage data stays on this machine unless you connect a sync server.",
                 cx,
             ))
             .child(
