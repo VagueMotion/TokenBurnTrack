@@ -14,6 +14,16 @@ pub enum SyncError {
     InvalidDevice,
     #[error("The server did not answer ({0}). The data stays here until the next synchronization.")]
     Unreachable(String),
+    #[error(
+        "This PC does not know the server's certificate. Its SHA-256 fingerprint is {fingerprint}."
+    )]
+    UntrustedCertificate { fingerprint: String },
+    #[error(
+        "The server's certificate is no longer one that this PC trusts. Someone may be \
+         intercepting the connection. Disconnect and connect again only if the certificate was \
+         replaced on purpose."
+    )]
+    CertificateChanged,
     #[error("This address does not answer like a TokenBurnTrack sync server.")]
     UnexpectedAnswer,
     #[error("The server redirects to another address. Use this address instead: {0}")]
@@ -47,6 +57,10 @@ pub enum SyncError {
         "The server has a problem ({status}). The data stays here until the next synchronization."
     )]
     Server { status: u16 },
+    #[error(
+        "The server is behind a reverse proxy that does HTTPS. Set TBT_SYNC_TLS=off on the server."
+    )]
+    ProxyNeedsTlsOff,
     #[error("Cannot access {0}")]
     File(String),
     #[error("The local database could not be used: {0}")]

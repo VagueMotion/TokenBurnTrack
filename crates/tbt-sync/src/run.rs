@@ -63,7 +63,12 @@ pub fn sync(
         full,
         error: None,
     };
-    out.error = locked_sync(data_dir, privacy, cancel, &mut out).err();
+    out.error = locked_sync(data_dir, privacy, cancel, &mut out)
+        .err()
+        .map(|e| match e {
+            SyncError::UntrustedCertificate { .. } => SyncError::CertificateChanged,
+            e => e,
+        });
     out.finished_at = Timestamp::now();
     out
 }
@@ -82,13 +87,14 @@ fn locked_sync(
     let Some(Account {
         url,
         token: Some(token),
+        certificate,
         ..
     }) = Account::load(data_dir)?
     else {
         return Err(SyncError::NotConnected);
     };
     let mut store = Store::open(&db_path(data_dir))?;
-    let client = Client::new(&url, &token);
+    let client = Client::new(&url, &token, certificate.as_deref());
     check_cancel(cancel)?;
     client.compatible_info()?;
     if out.full {

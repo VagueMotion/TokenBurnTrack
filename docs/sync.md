@@ -10,7 +10,7 @@ server does not encrypt its data, so whoever runs it can read it.
 
 ## Set up the server
 
-You need TokenBurnTrack Server 0.3.0 or newer and Docker on an x86-64 Linux machine that your
+You need a TokenBurnTrack Server newer than 0.3.0 and Docker on an x86-64 Linux machine that your
 PCs can reach. Save this as `compose.yaml`, with your own setup code of at least 8 characters:
 
 ```yaml
@@ -30,22 +30,30 @@ volumes:
   data:
 ```
 
-Run `docker compose up -d`, open `http://<server>:12847` and create your login with the setup
-code. A server has one login, which all your PCs share. The web page also lists the connected
+Run `docker compose up -d` and open `https://<server>:12847`. The browser warns about the
+certificate, because the server made it itself. Continue only if its SHA-256 fingerprint is the
+one that `docker logs tokenburntrack-server` prints. Then create your login with the setup code.
+A server has one login, which all your PCs share. The web page also lists the connected
 devices and can log them out.
 
-The server speaks plain HTTP, so your password and data can be read on the way. Outside a
-network you trust, put it behind a reverse proxy with HTTPS or a VPN.
+Servers up to 0.3.0 speak plain HTTP, so your password and data can be read on the way. See
+[Updating](#updating).
 
-All data is in one SQLite database in the `data` volume. The
+The database, the certificate and its key are in the `data` volume. The
 [server README](https://github.com/VagueMotion/TokenBurnTrack-server#readme) covers the other
 settings, the API and building from source.
 
 ## Connect a PC
 
 On each PC, open *Settings → Synchronization*, enter the server address
-(`http://<server>:12847`, or your `https://` address), username, password and a device name, and
-connect.
+(`https://<server>:12847`), username, password and a device name, and connect.
+
+If the server made its own certificate, the app shows the certificate's SHA-256 fingerprint
+before it sends anything. Compare it with the one in the server's log, and click
+*Trust and connect* only if both are the same. If the server later shows another certificate
+that is not from a public authority, synchronization stops with an error. Disconnect and connect
+again only if you know that the certificate was replaced. Otherwise someone may be intercepting
+the connection.
 
 Give every PC a different device name. The server treats two PCs with the same name as one
 device, and each login logs the other one out.
@@ -76,8 +84,12 @@ under [Known limits](#known-limits). Run it:
 
 ## Updating
 
-Update the server first, then the app on every PC. The app does not synchronize with a server
-that is too old: it shows an error and changes nothing.
+Servers after 0.3.0 use HTTPS. For this change, update the app on every PC first, because older
+apps cannot connect to a server that made its own certificate. Then follow the
+[upgrade steps of the server](https://github.com/VagueMotion/TokenBurnTrack-server#upgrade-from-030-or-older).
+
+For other updates, update the server first, then the app on every PC. The app does not
+synchronize with a server that is too old: it shows an error and changes nothing.
 
 ```sh
 docker compose pull && docker compose up -d
@@ -86,8 +98,8 @@ docker compose pull && docker compose up -d
 ## Login and disconnecting
 
 The login is stored in `sync_account.json` in the data directory. It holds the server
-address, username, device name and a token, but no password. Treat the file like a password:
-the token gives access to the synchronized data.
+address, username, device name, a token and the fingerprint of the certificate you trusted, but
+no password. Treat the file like a password: the token gives access to the synchronized data.
 
 *Disconnect* removes the token. Data already on the server stays there, and data from other
 PCs stays in the local database. If the server cannot be reached, also log out this PC on

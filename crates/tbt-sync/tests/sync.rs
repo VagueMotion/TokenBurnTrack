@@ -300,7 +300,7 @@ fn a_refused_token_is_removed_and_the_form_stays() {
     );
     assert_eq!(pc.sync(METADATA).error, Some(SyncError::NotConnected));
 
-    connect(pc.data(), &server.url, "me", PASSWORD, "a").unwrap();
+    connect(pc.data(), &server.url, "me", PASSWORD, "a", None).unwrap();
     pc.sync_ok(METADATA);
 }
 
@@ -908,7 +908,7 @@ fn connecting_checks_the_server_first() {
     let server = Server::start();
     let pc = Pc::new();
     let try_connect = |url: &str, password: &str, device: &str| {
-        connect(pc.data(), url, " me ", password, device).unwrap_err()
+        connect(pc.data(), url, " me ", password, device, None).unwrap_err()
     };
     for device in ["", "  ", &"x".repeat(65)] {
         assert_eq!(
@@ -962,7 +962,7 @@ fn connecting_checks_the_server_first() {
     assert_eq!(Account::load(pc.data()), Ok(None));
 
     let url = format!("{}/api/v1/", server.url);
-    let account = connect(pc.data(), &url, " me ", PASSWORD, " a ").unwrap();
+    let account = connect(pc.data(), &url, " me ", PASSWORD, " a ", None).unwrap();
     assert_eq!(
         (account.url.as_str(), account.username.as_str()),
         (server.url.as_str(), "me")
@@ -986,14 +986,14 @@ fn redirects_are_reported_and_not_followed() {
         "/info",
         to(301, "Location: https://sync.example.com/api/v1/info"),
     );
-    let error = connect(pc.data(), &server.url, "me", PASSWORD, "a").unwrap_err();
+    let error = connect(pc.data(), &server.url, "me", PASSWORD, "a", None).unwrap_err();
     assert_eq!(error, want);
     for status in [302, 308] {
         server.once(
             "/login",
             to(status, "Location: https://sync.example.com/api/v1/login"),
         );
-        let error = connect(pc.data(), &server.url, "me", PASSWORD, "a").unwrap_err();
+        let error = connect(pc.data(), &server.url, "me", PASSWORD, "a", None).unwrap_err();
         assert_eq!(error, want);
     }
     server.once("/changes", to(302, "Location: /tbt/api/v1/changes?since=0"));
@@ -1023,16 +1023,119 @@ fn disconnecting_always_removes_the_token() {
 }
 
 #[test]
+fn a_redirect_to_https_never_gets_the_token() {
+    let server = Server::start();
+    let pc = server.pc("a");
+    server.clear_log();
+    server.hook(|r| {
+        let location = "Location: https://sync.example.com/api/v1/info";
+        r.path
+            .ends_with("/info")
+            .then(|| Reply::Raw(307, location, String::new()))
+    });
+    assert_eq!(
+        pc.sync(METADATA).error,
+        Some(SyncError::Redirected("https://sync.example.com".into()))
+    );
+    assert_eq!(disconnect(pc.data()), Ok(false));
+    assert_eq!(token(&pc), None);
+    assert_eq!(server.sent("/info"), 2);
+    assert!(server.with(|s| s.log.iter().all(|r| r.token.is_none())));
+}
+
+#[test]
+fn disconnecting_works_with_another_protocol() {
+    let server = Server::start();
+    let pc = server.pc("a");
+    server.with(|s| s.protocol = 3);
+    assert_eq!(disconnect(pc.data()), Ok(true));
+    assert!(server.with(|s| s.tokens.is_empty()));
+}
+
+#[test]
+fn only_the_trusted_certificate_is_accepted() {
+    let certificate = Certificate::expired();
+    let trusted = certificate.fingerprint.as_str();
+    let server = Server::start_tls("127.0.0.1", &certificate);
+    let pc = Pc::new();
+    let try_connect = |trusted| connect(pc.data(), &server.url, "me", PASSWORD, "a", trusted);
+    let unknown = SyncError::UntrustedCertificate {
+        fingerprint: trusted.to_owned(),
+    };
+    let other = Certificate::expired();
+    assert_eq!(try_connect(None), Err(unknown.clone()));
+    assert_eq!(try_connect(Some(&other.fingerprint)), Err(unknown));
+    assert_eq!(server.with(|s| s.log.len()), 0);
+    assert_eq!(Account::load(pc.data()), Ok(None));
+
+    let account = try_connect(Some(trusted)).unwrap();
+    assert_eq!(account.certificate.as_deref(), Some(trusted));
+    pc.read(&CC, &[], &events("e", 3, "s"), &[]);
+    assert_eq!(pc.sync_ok(METADATA).pushed.events, 3);
+
+    server.clear_log();
+    server.use_certificate(&other, rustls::ALL_VERSIONS);
+    assert_eq!(pc.sync(METADATA).error, Some(SyncError::CertificateChanged));
+    assert!(token(&pc).is_some());
+    assert_eq!(server.with(|s| s.log.len()), 0);
+
+    server.use_certificate(&certificate, rustls::ALL_VERSIONS);
+    assert_eq!(disconnect(pc.data()), Ok(true));
+    assert!(server.with(|s| s.tokens.is_empty()));
+
+    try_connect(Some(trusted)).unwrap();
+    server.clear_log();
+    server.use_certificate(&other, rustls::ALL_VERSIONS);
+    assert_eq!(disconnect(pc.data()), Ok(false));
+    assert_eq!(token(&pc), None);
+    assert_eq!(server.with(|s| s.log.len()), 0);
+}
+
+#[test]
+fn a_copied_certificate_without_its_key_is_refused() {
+    let certificate = Certificate::expired();
+    let trusted = certificate.fingerprint.clone();
+    let server = Server::start_tls("127.0.0.1", &certificate);
+    let copy = certificate.with_key_of(Certificate::expired());
+    let pc = Pc::new();
+    for version in rustls::ALL_VERSIONS {
+        server.use_certificate(&copy, &[version]);
+        let result = connect(pc.data(), &server.url, "me", PASSWORD, "a", Some(&trusted));
+        assert!(
+            matches!(&result, Err(SyncError::Unreachable(e)) if e.contains("BadSignature")),
+            "{result:?}"
+        );
+    }
+    assert_eq!(server.with(|s| s.log.len()), 0);
+}
+
+#[test]
+fn an_ipv6_address_works_over_tls() {
+    let certificate = Certificate::expired();
+    let server = Server::start_tls("[::1]", &certificate);
+    let trusted = Some(certificate.fingerprint.as_str());
+    let pc = Pc::new();
+    connect(pc.data(), &server.url, "me", PASSWORD, "a", trusted).unwrap();
+    pc.sync_ok(METADATA);
+}
+
+#[test]
 #[ignore = "needs TBT_SYNC_TEST_URL, TBT_SYNC_TEST_USER and TBT_SYNC_TEST_PASSWORD"]
 fn real_server() {
     let var = |name: &str| std::env::var(format!("TBT_SYNC_TEST_{name}")).unwrap();
     let (url, user, password) = (var("URL"), var("USER"), var("PASSWORD"));
+    let trusted = std::env::var("TBT_SYNC_TEST_FINGERPRINT").ok();
+    let trusted = trusted.as_deref();
     let (a, b) = (Pc::new(), Pc::new());
     let tag = a.store().sync_state().unwrap().machine_id;
-    let wrong = connect(a.data(), &url, &user, "not the password", "a");
+    let wrong = connect(a.data(), &url, &user, "not the password", "a", trusted);
     assert_eq!(wrong, Err(SyncError::BadCredentials));
+    let join = |pc: &Pc, name: &str| {
+        let device = format!("{name}-{tag}");
+        connect(pc.data(), &url, &user, &password, &device, trusted).unwrap();
+    };
     for (pc, name) in [(&a, "a"), (&b, "b")] {
-        connect(pc.data(), &url, &user, &password, &format!("{name}-{tag}")).unwrap();
+        join(pc, name);
         pc.sync_ok(PREVIEW);
     }
     two_pcs(&a, &b, &tag);
@@ -1056,13 +1159,13 @@ fn real_server() {
     assert_eq!(b.sync_ok(METADATA).pulled.events, 2500);
 
     let c = Pc::new();
-    connect(c.data(), &url, &user, &password, &format!("c-{tag}")).unwrap();
+    join(&c, "c");
     for harness in COPYABLE_HARNESSES {
         let s = |name: &str| format!("{tag}-{}-{name}", harness.as_str());
         session_read_on_two_pcs(&a, &b, &c, &harness, &s("a-first"), true);
         session_read_on_two_pcs(&a, &b, &c, &harness, &s("b-first"), false);
         let d = Pc::new();
-        connect(d.data(), &url, &user, &password, &format!("d-{tag}")).unwrap();
+        join(&d, "d");
         reread_after_deleting_the_database(&d, &c, &harness, &s("reread"));
         assert_eq!(disconnect(d.data()), Ok(true));
     }
