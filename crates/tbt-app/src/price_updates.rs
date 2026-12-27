@@ -220,10 +220,10 @@ impl PriceUpdates {
             this.update(cx, |s, cx| {
                 s.running = false;
                 let unpriced = unpriced.unwrap_or_default();
-                if unpriced.priceable.is_empty() {
-                    s.download_if_due(&config, &unpriced.missing, cx);
-                } else {
+                if unpriced.has_stored_price() {
                     s.start_apply(None, config, cx);
+                } else {
+                    s.download_if_due(&config, &unpriced.missing, cx);
                 }
             })
             .ok();

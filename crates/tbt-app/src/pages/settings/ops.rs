@@ -306,7 +306,14 @@ fn is_imported_exact(p: &ModelPrice) -> bool {
 #[derive(Debug, Default)]
 pub struct Unpriced {
     pub missing: Vec<UnpricedModel>,
-    pub priceable: Vec<UnpricedModel>,
+    pub covered: Vec<UnpricedModel>,
+    pub backdatable: Vec<UnpricedModel>,
+}
+
+impl Unpriced {
+    pub fn has_stored_price(&self) -> bool {
+        !self.covered.is_empty() || !self.backdatable.is_empty()
+    }
 }
 
 pub fn sort_unpriced(
@@ -336,11 +343,11 @@ pub fn sort_unpriced(
             .map(|p| p.effective_from)
             .min();
         if has_price(&catalog, &model) {
-            out.priceable.push(model);
+            out.covered.push(model);
         } else if litellm_covers(&model.provider) && !has_price(&other_rows, &model) {
             match earliest {
                 None => out.missing.push(model),
-                Some(from) if from > model.first_seen => out.priceable.push(model),
+                Some(from) if from > model.first_seen => out.backdatable.push(model),
                 Some(_) => {}
             }
         }
@@ -364,15 +371,17 @@ pub fn load_unpriced(store: &Store) -> anyhow::Result<Unpriced> {
 pub fn price_from_stored_rows(store: &mut Store) -> anyhow::Result<Outcome> {
     let prices = store.model_prices()?;
     let mut out = Outcome::default();
-    for model in sort_unpriced(&prices, store.unpriced_models()?)?.priceable {
-        let earliest = imported_rows(&prices, &model).min_by_key(|p| p.effective_from);
-        if let Some(row) = earliest.filter(|p| p.effective_from > model.first_seen) {
+    let unpriced = sort_unpriced(&prices, store.unpriced_models()?)?;
+    for model in &unpriced.backdatable {
+        if let Some(row) = imported_rows(&prices, model).min_by_key(|p| p.effective_from) {
             store.update_price(&ModelPrice {
                 effective_from: model.first_seen,
                 ..row.clone()
             })?;
             out.rows_written += 1;
         }
+    }
+    for model in unpriced.covered.iter().chain(&unpriced.backdatable) {
         out.add(recompute_unpriced(
             store,
             Some(&model.provider),

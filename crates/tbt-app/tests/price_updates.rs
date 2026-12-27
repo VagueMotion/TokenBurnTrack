@@ -468,6 +468,27 @@ fn calls_left_unpriced_by_an_interrupted_update_are_priced(cx: &mut TestAppConte
 }
 
 #[gpui::test]
+fn a_call_covered_by_a_bundled_row_does_not_move_the_imported_row(cx: &mut TestAppContext) {
+    let pc = Pc::new();
+    pc.call("openai", "gpt-old", ago(40));
+    pc.insert(price("gpt-old", PriceSource::Bundled, ago(100), "1"));
+    pc.call("openai", "gpt-old", ago(30));
+    let imported = price("gpt-old", PriceSource::Imported, ago(10), "9");
+    pc.insert(imported.clone());
+    assert_eq!(pc.costs("gpt-old"), [0, 1000]);
+    pc.toggles(false, true);
+    let _updates = pc.start(cx);
+    wait(cx, 2);
+    assert_eq!((pc.fetches(), pc.costs("gpt-old")), (0, vec![1000, 1000]));
+    let rows = pc.rows("gpt-old");
+    assert!(
+        rows.iter()
+            .any(|p| p.source == PriceSource::Imported
+                && p.effective_from == imported.effective_from)
+    );
+}
+
+#[gpui::test]
 fn older_calls_of_an_imported_model_need_no_download(cx: &mut TestAppContext) {
     let pc = Pc::new();
     pc.call("openai", "gpt-new", ago(5));
