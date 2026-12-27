@@ -57,6 +57,10 @@ pub enum SyncError {
         "The server has a problem ({status}). The data stays here until the next synchronization."
     )]
     Server { status: u16 },
+    #[error(
+        "The server is behind a reverse proxy that does HTTPS. Set TBT_SYNC_TLS=off on the server."
+    )]
+    ProxyNeedsTlsOff,
     #[error("Cannot access {0}")]
     File(String),
     #[error("The local database could not be used: {0}")]

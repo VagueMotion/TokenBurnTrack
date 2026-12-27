@@ -259,6 +259,7 @@ fn refusal(
         "invalid" => SyncError::Invalid(message),
         "too_many_attempts" => too_many(),
         "internal" => SyncError::Server { status },
+        "proxy_needs_tls_off" => SyncError::ProxyNeedsTlsOff,
         "bad_request" if matches!(status, 400 | 422) && call == Call::Push => {
             SyncError::Invalid(message)
         }
@@ -413,6 +414,12 @@ mod tests {
                 SyncError::Server { status: 500 },
             ),
             (Call::Info, 404, "not_found", bad(404)),
+            (
+                Call::Info,
+                500,
+                "proxy_needs_tls_off",
+                SyncError::ProxyNeedsTlsOff,
+            ),
         ] {
             let got = refusal(call, status, detail(code).as_ref(), &none);
             assert_eq!(got, want, "{status} {code}");

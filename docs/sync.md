@@ -10,7 +10,7 @@ server does not encrypt its data, so whoever runs it can read it.
 
 ## Set up the server
 
-You need TokenBurnTrack Server 0.3.0 or newer and Docker on an x86-64 Linux machine that your
+You need a TokenBurnTrack Server newer than 0.3.0 and Docker on an x86-64 Linux machine that your
 PCs can reach. Save this as `compose.yaml`, with your own setup code of at least 8 characters:
 
 ```yaml
@@ -88,8 +88,8 @@ Servers after 0.3.0 use HTTPS. For this change, update the app on every PC first
 apps cannot connect to a server that made its own certificate. Then follow the
 [upgrade steps of the server](https://github.com/VagueMotion/TokenBurnTrack-server#upgrade-from-030-or-older).
 
-For other updates, update the server first, then the app on every PC. The app does not synchronize with a server
-that is too old: it shows an error and changes nothing.
+For other updates, update the server first, then the app on every PC. The app does not
+synchronize with a server that is too old: it shows an error and changes nothing.
 
 ```sh
 docker compose pull && docker compose up -d

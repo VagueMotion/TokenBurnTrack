@@ -182,7 +182,7 @@ and how to read a harness from another location in
 
 [TokenBurnTrack Server](https://github.com/VagueMotion/TokenBurnTrack-server) is an optional,
 self-hosted server that passes usage data between your PCs, so each one shows the total. It
-runs as one small Docker container and stores everything in a single SQLite file.
+runs as one small Docker container and stores the usage data in a single SQLite file.
 
 1. Run the server and create your login on its web page.
 2. On each PC, connect to it in *Settings → Synchronization*.
